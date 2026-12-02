@@ -407,6 +407,7 @@ def open_window(port: int) -> None:
             subprocess.Popen(args, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                              close_fds=True)
             db.log("info", "browser.launch", {"app": url})
+            return
         except Exception as exc:
             db.log("warn", "browser.launch_failed", {"error": str(exc)})
     import webbrowser
