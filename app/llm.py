@@ -1,0 +1,184 @@
+"""LLM adapters. Everything speaks the OpenAI /chat/completions dialect;
+GigaChat is reached through the bundled gpt2giga proxy, so it is just another base_url.
+"""
+import json
+import ssl
+import time
+import urllib.error
+import urllib.request
+
+import db
+
+PRESETS = {
+    "deepseek": {"kind": "openai", "label": "DeepSeek", "base_url": "https://api.deepseek.com/v1",
+                 "model_default": "deepseek-chat",
+                 "models": ["deepseek-chat", "deepseek-reasoner"]},
+    "qwen": {"kind": "openai", "label": "Qwen (DashScope)",
+             "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+             "model_default": "qwen-max",
+             "models": ["qwen-max", "qwen-plus", "qwen-turbo", "qwen-long", "qwen-flash"]},
+    "gigachat": {"kind": "openai", "label": "GigaChat (gpt2giga)",
+                 "base_url": "http://127.0.0.1:8090/v2", "model_default": "GigaChat-2-Max",
+                 "extra": {"reasoning_effort": "none"},
+                 "models": ["GigaChat-2", "GigaChat-2-Pro", "GigaChat-2-Max",
+                            "GigaChat-3-Lightning", "GigaChat-3-Pro", "GigaChat-3-Ultra"]},
+    "openai": {"kind": "openai", "label": "OpenAI", "base_url": "https://api.openai.com/v1",
+               "model_default": "gpt-4o-mini",
+               "models": ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini",
+                          "gpt-4.1-nano", "o3", "o3-mini", "o4-mini"]},
+    "openrouter": {"kind": "openai", "label": "OpenRouter",
+                   "base_url": "https://openrouter.ai/api/v1",
+                   "model_default": "openai/gpt-4o-mini",
+                   "models": ["openai/gpt-4o-mini", "openai/gpt-4o",
+                              "anthropic/claude-haiku-4.5", "anthropic/claude-sonnet-4",
+                              "google/gemini-2.5-flash", "google/gemini-2.5-pro",
+                              "deepseek/deepseek-chat-v3.2", "deepseek/deepseek-r1",
+                              "meta-llama/llama-4-maverick", "qwen/qwen-max"]},
+}
+
+_SSL = ssl.create_default_context()
+
+
+def seed_presets() -> None:
+    for i, (name, p) in enumerate(PRESETS.items()):
+        if not db.one("SELECT name FROM providers WHERE name=?", (name,)):
+            db.run("INSERT INTO providers(name,kind,label,base_url,api_key,model_default,extra,enabled,sort)"
+                   " VALUES(?,?,?,?,?,?,?,?,?)",
+                   (name, p["kind"], p["label"], p["base_url"], "", p["model_default"],
+                    json.dumps(p.get("extra", {})), 1, i))
+
+
+def get_provider(name: str):
+    row = db.one("SELECT * FROM providers WHERE name=?", (name,))
+    if not row:
+        raise RuntimeError(f"провайдер '{name}' не настроен")
+    row["extra_obj"] = json.loads(row.get("extra") or "{}")
+    return row
+
+
+def _payload(provider, model, messages, tools, stream, temperature):
+    body = {"model": model, "messages": messages, "stream": stream}
+    if tools:
+        body["tools"] = tools
+        body["tool_choice"] = "auto"
+    if temperature is not None:
+        body["temperature"] = temperature
+    body.update(provider.get("extra_obj") or {})
+    return body
+
+
+def _request(provider, body, timeout=240):
+    url = provider["base_url"].rstrip("/") + "/chat/completions"
+    headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+    key = (provider.get("api_key") or "").strip()
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers)
+    db.log("debug", "llm.request", {"url": url, "model": body.get("model"),
+                                    "messages": len(body.get("messages", [])),
+                                    "tools": len(body.get("tools", []) or [])},
+           provider=provider["name"])
+    return urllib.request.urlopen(req, timeout=timeout, context=_SSL)
+
+
+def chat(provider, model, messages, tools=None, on_delta=None, temperature=None,
+         chat_id="", timeout=240):
+    """Non-streaming fallback / tool-less path."""
+    if not model:
+        raise RuntimeError("модель не выбрана")
+    body = _payload(provider, model, messages, tools, False, temperature)
+    t0 = time.time()
+    try:
+        resp = _request(provider, body, timeout)
+        data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:400]
+        db.log("error", "llm.http_error", {"status": exc.code, "detail": detail},
+               chat_id=chat_id, provider=provider["name"])
+        raise RuntimeError(f"{exc.code}: {detail}")
+    except Exception as exc:
+        db.log("error", "llm.error", {"error": str(exc)[:400]}, chat_id=chat_id, provider=provider["name"])
+        raise
+    msg = (data.get("choices") or [{}])[0].get("message") or {}
+    out = {"text": msg.get("content") or "", "reasoning": msg.get("reasoning_content") or "",
+           "tool_calls": msg.get("tool_calls") or [], "usage": data.get("usage") or {},
+           "ms": int((time.time() - t0) * 1000)}
+    db.log("info", "llm.response", {"ms": out["ms"], "usage": out["usage"]},
+           chat_id=chat_id, provider=provider["name"])
+    return out
+
+
+def stream(provider, model, messages, tools=None, on_delta=None, temperature=None,
+           chat_id="", timeout=300):
+    """SSE streaming. on_delta(kind, text) is called with 'text' / 'reasoning'."""
+    if not model:
+        raise RuntimeError("модель не выбрана")
+    body = _payload(provider, model, messages, tools, True, temperature)
+    t0 = time.time()
+    text_parts, reason_parts = [], []
+    calls = {}
+    usage = {}
+    try:
+        resp = _request(provider, body, timeout)
+        for raw in resp:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line or line.startswith(":"):
+                continue
+            if line.startswith("data:"):
+                line = line[5:].strip()
+            if line == "[DONE]":
+                break
+            try:
+                chunk = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if chunk.get("usage"):
+                usage = chunk["usage"]
+            for choice in chunk.get("choices") or []:
+                delta = choice.get("delta") or {}
+                piece = delta.get("content")
+                if piece:
+                    text_parts.append(piece)
+                    if on_delta:
+                        on_delta("text", piece)
+                rc = delta.get("reasoning_content") or delta.get("reasoning")
+                if rc:
+                    reason_parts.append(rc)
+                    if on_delta:
+                        on_delta("reasoning", rc)
+                for tc in delta.get("tool_calls") or []:
+                    idx = tc.get("index", 0)
+                    slot = calls.setdefault(idx, {"id": "", "type": "function",
+                                                  "function": {"name": "", "arguments": ""}})
+                    if tc.get("id"):
+                        slot["id"] = tc["id"]
+                    fn = tc.get("function") or {}
+                    if fn.get("name"):
+                        slot["function"]["name"] += fn["name"]
+                    if fn.get("arguments"):
+                        slot["function"]["arguments"] += fn["arguments"]
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:400]
+        db.log("error", "llm.http_error", {"status": exc.code, "detail": detail},
+               chat_id=chat_id, provider=provider["name"])
+        raise RuntimeError(f"HTTP {exc.code}: {detail}")
+    except Exception as exc:
+        db.log("error", "llm.error", {"error": str(exc)[:400]}, chat_id=chat_id, provider=provider["name"])
+        raise
+    ms = int((time.time() - t0) * 1000)
+    db.log("info", "llm.stream_done", {"ms": ms, "chars": sum(len(p) for p in text_parts),
+                                       "usage": usage, "tool_calls": len(calls)},
+           chat_id=chat_id, provider=provider["name"])
+    return {"text": "".join(text_parts), "reasoning": "".join(reason_parts),
+            "tool_calls": [calls[k] for k in sorted(calls)], "usage": usage, "ms": ms}
+
+
+def list_models(provider):
+    url = provider["base_url"].rstrip("/") + "/models"
+    headers = {"Accept": "application/json"}
+    if provider.get("api_key"):
+        headers["Authorization"] = "Bearer " + provider["api_key"]
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=30, context=_SSL) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return [m.get("id") for m in data.get("data", []) if m.get("id")]

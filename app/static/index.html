@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>стик</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<a class="skip" href="#input">к вводу</a>
+<div id="app">
+  <aside class="rail">
+    <div class="brand">
+      <svg class="rosette" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+        <g stroke="currentColor" stroke-width="1.1" stroke-linecap="round">
+          <path d="M12 3v4M12 17v4M3 12h4M17 12h4"/>
+          <path d="M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/>
+        </g>
+      </svg>
+      <span class="wordmark">стик</span>
+      <span class="ver" id="ver" title="версия"></span>
+    </div>
+
+    <div class="rail-scroll">
+      <div class="rail-head">
+        <span data-i18n="projects">проекты</span>
+        <button class="icon-btn" id="add-project" title="новый проект" aria-label="новый проект">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+      <div id="projects" class="projects"></div>
+      <div class="rail-head chats-head">
+        <span data-i18n="chats">чаты</span>
+        <button class="icon-btn" id="add-chat" title="новый чат" aria-label="новый чат">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+      <div id="chats" class="chats"></div>
+    </div>
+
+    <nav class="rail-foot">
+      <button class="foot-btn" data-view="skills">
+        <svg viewBox="0 0 24 24"><path d="M12 3l2.4 6.2L21 12l-6.6 2.8L12 21l-2.4-6.2L3 12l6.6-2.8z"/></svg>
+        <span data-i18n="skills">скиллы</span>
+      </button>
+      <button class="foot-btn" data-view="memory">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        <span data-i18n="memory">память</span>
+      </button>
+      <button class="foot-btn" data-view="logs">
+        <svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M7 9h10M7 13h10M7 17h6"/></svg>
+        <span data-i18n="logs">логи</span>
+      </button>
+      <button class="foot-btn" data-view="settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg>
+        <span data-i18n="settings">настройки</span>
+      </button>
+    </nav>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="tb-left">
+        <h2 id="title">—</h2>
+        <button class="chip" id="project-chip" title="настройки проекта"></button>
+      </div>
+      <div class="tb-right">
+        <select id="model-select" class="select" title="модель этого чата"></select>
+        <button class="pill" id="access-pill" hidden></button>
+      </div>
+    </header>
+
+    <section class="view active" id="view-chat">
+      <div id="thread" class="thread">
+        <div class="empty" id="empty">
+          <svg class="empty-mark" viewBox="0 0 64 64" aria-hidden="true">
+            <circle cx="32" cy="32" r="6" fill="currentColor" opacity=".9"/>
+            <g fill="none" stroke="currentColor" stroke-width="1.2" opacity=".5">
+              <circle cx="32" cy="32" r="18"/><circle cx="32" cy="32" r="27" stroke-dasharray="2 5"/>
+            </g>
+          </svg>
+          <p data-i18n="empty_hint">Задача, папка, инструменты. Всё лежит на флешке.</p>
+          <div class="suggests" id="suggests"></div>
+        </div>
+      </div>
+      <form class="composer" id="composer">
+        <textarea id="input" rows="1" placeholder="что делаем?" data-i18n-ph="placeholder"></textarea>
+        <div class="composer-bar">
+          <div class="composer-info">
+            <span class="dot-live" id="live-dot" title="агент готов"></span>
+            <span class="hint" id="composer-hint"></span>
+          </div>
+          <span class="kbd">↵ отправить · ⇧↵ строка</span>
+          <button type="submit" class="send" id="send" title="отправить" aria-label="отправить">
+            <svg viewBox="0 0 24 24"><path d="M4 12h14M12 5l7 7-7 7"/></svg>
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <section class="view" id="view-skills">
+      <div class="view-head">
+        <h3 data-i18n="skills">скиллы</h3>
+        <div class="row">
+          <button class="ghost" id="skills-reindex" data-i18n="reindex">переиндексировать</button>
+        </div>
+      </div>
+      <div class="panel-list" id="skills-list"></div>
+    </section>
+
+    <section class="view" id="view-memory">
+      <div class="view-head">
+        <h3 data-i18n="memory">память</h3>
+        <span class="hint" id="mem-count"></span>
+      </div>
+      <form class="inline-form" id="mem-form">
+        <input id="mem-input" placeholder="что запомнить" data-i18n-ph="mem_placeholder">
+        <select id="mem-kind" class="select">
+          <option value="fact">факт</option>
+          <option value="pref">предпочтение</option>
+          <option value="rule">правило</option>
+        </select>
+        <button class="ghost" type="submit" data-i18n="add">добавить</button>
+      </form>
+      <div class="panel-list" id="mem-list"></div>
+    </section>
+
+    <section class="view" id="view-logs">
+      <div class="view-head">
+        <h3 data-i18n="logs">логи</h3>
+        <div class="row">
+          <select id="log-level" class="select">
+            <option value="all">все</option>
+            <option value="error">error</option>
+            <option value="warn">warn</option>
+            <option value="info">info</option>
+            <option value="debug">debug</option>
+          </select>
+          <select id="log-mode" class="select">
+            <option value="compact">кратко</option>
+            <option value="verbose">подробно</option>
+            <option value="json">json</option>
+          </select>
+          <input id="log-q" class="input" placeholder="фильтр">
+          <label class="toggle"><input type="checkbox" id="log-live"><span></span>live</label>
+        </div>
+      </div>
+      <div class="logbox" id="log-box"></div>
+      <div class="view-head sub">
+        <h3>gpt2giga</h3>
+        <div class="row">
+          <span class="hint" id="giga-state">—</span>
+          <button class="ghost" id="giga-start" data-i18n="start">запустить</button>
+          <button class="ghost" id="giga-stop" data-i18n="stop">остановить</button>
+        </div>
+      </div>
+      <pre class="logbox mono" id="giga-log"></pre>
+    </section>
+
+    <section class="view" id="view-settings">
+      <div class="view-head"><h3 data-i18n="settings">настройки</h3></div>
+      <div class="settings-grid">
+        <div class="card">
+          <h4 data-i18n="appearance">вид</h4>
+          <label class="field">
+            <span data-i18n="theme">тема</span>
+            <select id="set-theme" class="select">
+              <option value="dark" data-i18n="dark">тёмная</option>
+              <option value="light" data-i18n="light">светлая</option>
+            </select>
+          </label>
+          <label class="field">
+            <span data-i18n="hue">оттенок</span>
+            <input type="range" id="set-hue" min="0" max="360" step="1">
+            <output id="hue-val"></output>
+          </label>
+          <label class="field">
+            <span data-i18n="language">язык</span>
+            <select id="set-lang" class="select"></select>
+          </label>
+          <button class="ghost" id="lang-guide" data-i18n="lang_guide">как добавить язык</button>
+        </div>
+        <div class="card">
+          <h4 data-i18n="agent">агент</h4>
+          <label class="field">
+            <span data-i18n="agent_name">имя</span>
+            <input id="set-name" class="input">
+          </label>
+          <label class="field">
+            <span data-i18n="default_provider">провайдер по умолчанию</span>
+            <select id="set-provider" class="select"></select>
+          </label>
+        </div>
+        <div class="card wide">
+          <h4>GigaChat</h4>
+          <p class="hint" data-i18n="giga_hint">Креды хранятся локально в базе и передаются только в gpt2giga на этом компьютере.</p>
+          <label class="field"><span>credentials (base64)</span><input id="giga-creds" class="input" type="password" autocomplete="off"></label>
+          <label class="field"><span>scope</span>
+            <select id="giga-scope" class="select">
+              <option>GIGACHAT_API_PERS</option><option>GIGACHAT_API_B2B</option><option>GIGACHAT_API_CORP</option>
+            </select>
+          </label>
+          <div class="row">
+            <button class="ghost" id="giga-save" data-i18n="save">сохранить</button>
+            <button class="ghost" id="giga-boot" data-i18n="start_and_check">запустить и проверить</button>
+          </div>
+        </div>
+        <div class="card wide">
+          <h4 data-i18n="endpoints">эндпоинты</h4>
+          <div id="providers" class="providers"></div>
+          <p class="hint" data-i18n="endpoints_hint">Любой OpenAI-совместимый сервер: base_url без /chat/completions.</p>
+        </div>
+        <div class="card wide">
+          <h4 data-i18n="storage">хранилище</h4>
+          <p class="hint" id="storage-info"></p>
+          <div class="row">
+            <button class="ghost" id="open-data" data-i18n="open_data">открыть папку данных</button>
+            <button class="ghost danger" id="shutdown" data-i18n="shutdown">выйти</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <form class="dialog" id="modal-form"></form>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

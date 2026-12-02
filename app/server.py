@@ -1,0 +1,449 @@
+"""HTTP server: static UI + JSON API + SSE chat stream. stdlib only, no dependencies."""
+import json
+import mimetypes
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import agent  # noqa: E402
+import db  # noqa: E402
+import llm  # noqa: E402
+import memory  # noqa: E402
+import proc  # noqa: E402
+import skills  # noqa: E402
+import tools  # noqa: E402
+
+ROOT = db.ROOT
+STATIC = ROOT / "app" / "static"
+VERSION = "0.1.0"
+
+
+def json_bytes(obj) -> bytes:
+    return json.dumps(obj, ensure_ascii=False).encode("utf-8")
+
+
+def free_port(start: int = 8730) -> int:
+    for port in range(start, start + 40):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                continue
+    return start
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        # закрытый браузер/вкладка — это не ошибка, шуметь в консоли незачем
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "stick-agent/" + VERSION
+
+    def log_message(self, fmt, *args):
+        pass
+
+    # ---------- helpers ----------
+    def send_json(self, obj, code: int = 200):
+        body = json_bytes(obj)
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_text(self, text: str, code: int = 200, ctype: str = "text/plain; charset=utf-8"):
+        body = text.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def body(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if not length:
+            return {}
+        raw = self.rfile.read(length)
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except Exception:
+            return {}
+
+    def route(self):
+        parsed = urllib.parse.urlparse(self.path)
+        return parsed.path, urllib.parse.parse_qs(parsed.query)
+
+    # ---------- static ----------
+    def serve_static(self, path: str):
+        rel = "index.html" if path in ("/", "") else path[len("/static/"):]
+        target = (STATIC / rel).resolve()
+        if STATIC.resolve() not in target.parents and target != STATIC.resolve():
+            return self.send_text("forbidden", 403)
+        if not target.exists() or target.is_dir():
+            return self.send_text("not found", 404)
+        ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+        if target.suffix == ".woff2":
+            ctype = "font/woff2"
+        data = target.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(data)
+
+    # ---------- GET ----------
+    def do_GET(self):
+        path, qs = self.route()
+        try:
+            if path == "/" or path.startswith("/static/"):
+                return self.serve_static(path)
+            if path == "/api/bootstrap":
+                return self.send_json({
+                    "version": VERSION, "root": str(ROOT),
+                    "projects": db.q("SELECT * FROM projects WHERE archived=0 ORDER BY sort, created_at"),
+                    "chats": db.q("SELECT id,project_id,title,provider,model,archived,updated_at FROM chats"
+                                  " WHERE archived=0 ORDER BY updated_at DESC"),
+                    "providers": [
+                        dict(r, models=llm.PRESETS.get(r["name"], {}).get("models", []))
+                        for r in db.q("SELECT name,label,base_url,model_default,kind,enabled,"
+                                      "CASE WHEN api_key='' THEN 0 ELSE 1 END AS has_key FROM providers ORDER BY sort")
+                    ],
+                    "settings": {k: db.setting(k) for k in
+                                 ("agent_name", "lang", "theme", "hue", "default_provider",
+                                  "default_model", "log_mode", "max_steps")},
+                    "skills": len(skills.all_skills()),
+                    "proposals": db.q("SELECT id,chat_id,name,description,status,created_at"
+                                      " FROM proposals WHERE status='new' ORDER BY created_at DESC"),
+                    "data": str(db.DATA),
+                    "data_size": f"{sum(f.stat().st_size for f in db.DATA.rglob('*') if f.is_file()) / 1048576:.1f} МБ",
+                    "languages": sorted(p.stem for p in (STATIC / "i18n").glob("*.json")),
+                    "giga": proc.status(),
+                    "giga_creds": bool(db.setting("giga_creds", "")),
+                })
+            if path == "/api/chats":
+                pid = (qs.get("project") or [""])[0]
+                if pid:
+                    return self.send_json(db.q("SELECT * FROM chats WHERE project_id=? ORDER BY updated_at DESC", (pid,)))
+                return self.send_json(db.q("SELECT * FROM chats ORDER BY updated_at DESC LIMIT 100"))
+            if path.startswith("/api/chats/") and path.endswith("/messages"):
+                cid = path.split("/")[3]
+                return self.send_json(db.q("SELECT id,role,content,reasoning,tools,tin,tout,created_at"
+                                           " FROM messages WHERE chat_id=? AND role!='tool' ORDER BY id", (cid,)))
+            if path == "/api/skills":
+                return self.send_json(skills.all_skills())
+            if path.startswith("/api/skills/") and path.endswith("/file"):
+                sid = path.split("/")[3]
+                row = db.one("SELECT path FROM skills WHERE id=?", (sid,))
+                if not row or not Path(row["path"]).exists():
+                    return self.send_text("не найдено", 404)
+                return self.send_text(Path(row["path"]).read_text("utf-8", errors="replace"))
+            if path == "/api/proposals":
+                return self.send_json(db.q("SELECT * FROM proposals ORDER BY created_at DESC LIMIT 50"))
+            if path == "/api/memory":
+                return self.send_json(memory.all_rows())
+            if path == "/api/logs":
+                level = (qs.get("level") or [""])[0]
+                chat = (qs.get("chat") or [""])[0]
+                text = (qs.get("q") or [""])[0]
+                limit = min(int((qs.get("limit") or ["300"])[0]), 2000)
+                sql = "SELECT * FROM logs WHERE 1=1"
+                args = []
+                if level and level != "all":
+                    sql += " AND level=?"
+                    args.append(level)
+                if chat:
+                    sql += " AND chat_id=?"
+                    args.append(chat)
+                if text:
+                    sql += " AND (event LIKE ? OR payload LIKE ?)"
+                    args += [f"%{text}%", f"%{text}%"]
+                sql += " ORDER BY id DESC LIMIT ?"
+                args.append(limit)
+                return self.send_json(db.q(sql, tuple(args)))
+            if path == "/api/gigachat/status":
+                return self.send_json(proc.status())
+            if path == "/api/gigachat/log":
+                return self.send_text(proc.tail_log(int((qs.get("lines") or ["300"])[0])))
+            if path.startswith("/api/providers/") and path.endswith("/models"):
+                name = path.split("/")[3]
+                try:
+                    return self.send_json({"models": llm.list_models(llm.get_provider(name))})
+                except Exception as exc:
+                    return self.send_json({"error": str(exc)}, 400)
+            if path.startswith("/api/i18n/"):
+                lang = path.rsplit("/", 1)[-1].replace("..", "")
+                target = STATIC / "i18n" / f"{lang}.json"
+                if target.exists():
+                    return self.send_text(target.read_text("utf-8"), ctype="application/json; charset=utf-8")
+                return self.send_json({})
+            return self.send_text("not found", 404)
+        except Exception as exc:
+            db.log("error", "http.get_error", {"path": path, "error": repr(exc)})
+            return self.send_json({"error": str(exc)}, 500)
+
+    # ---------- POST ----------
+    def do_POST(self):
+        path, _ = self.route()
+        try:
+            if path.startswith("/api/chats/") and path.endswith("/send"):
+                return self.stream_chat(path.split("/")[3])
+            data = self.body()
+            if path == "/api/projects":
+                pid = db.uid("p_")
+                folder = data.get("folder") or str(db.DATA / "projects" / pid)
+                Path(folder).mkdir(parents=True, exist_ok=True)
+                db.run("INSERT INTO projects(id,name,folder,full_access,created_at,sort) VALUES(?,?,?,?,?,?)",
+                       (pid, data.get("name") or "Проект", folder, 1 if data.get("full_access") else 0,
+                        db.now(), int(db.setting("project_seq", "0") or 0)))
+                db.set_setting("project_seq", int(db.setting("project_seq", "0") or 0) + 1)
+                db.log("info", "project.create", {"id": pid, "folder": folder})
+                return self.send_json(db.one("SELECT * FROM projects WHERE id=?", (pid,)))
+            if path == "/api/chats":
+                cid = db.uid("c_")
+                provider = data.get("provider") or db.setting("default_provider", "deepseek")
+                model = data.get("model") or ""
+                db.run("INSERT INTO chats(id,project_id,title,provider,model,created_at,updated_at)"
+                       " VALUES(?,?,?,?,?,?,?)",
+                       (cid, data["project_id"], data.get("title") or "Новый чат", provider, model,
+                        db.now(), db.now()))
+                return self.send_json(db.one("SELECT * FROM chats WHERE id=?", (cid,)))
+            if path == "/api/settings":
+                for key, value in data.items():
+                    db.set_setting(key, value)
+                return self.send_json({"ok": True})
+            if path == "/api/skills/reindex":
+                return self.send_json({"count": skills.scan()})
+            if path.startswith("/api/proposals/") and path.endswith("/accept"):
+                pid = path.split("/")[3]
+                row = db.one("SELECT * FROM proposals WHERE id=?", (pid,))
+                if not row:
+                    return self.send_json({"error": "нет такого предложения"}, 404)
+                saved = skills.save_from_draft(row["draft"], row["chat_id"])
+                db.run("UPDATE proposals SET status='accepted' WHERE id=?", (pid,))
+                db.log("info", "skill.saved", saved)
+                return self.send_json({"ok": True, **saved})
+            if path.startswith("/api/proposals/") and path.endswith("/reject"):
+                pid = path.split("/")[3]
+                db.run("UPDATE proposals SET status='rejected' WHERE id=?", (pid,))
+                return self.send_json({"ok": True})
+            if path == "/api/skills/save":
+                saved = skills.save_from_draft(data.get("draft", ""), data.get("chat_id", ""))
+                return self.send_json({"ok": True, **saved})
+            if path == "/api/memory":
+                mid = memory.add(data.get("text", ""), data.get("kind", "fact"))
+                return self.send_json({"ok": True, "id": mid})
+            if path == "/api/fs/check":
+                folder = data.get("folder", "")
+                p = Path(folder)
+                return self.send_json({"exists": p.exists(), "is_dir": p.is_dir(),
+                                       "items": len(list(p.iterdir())) if p.is_dir() else 0})
+            if path == "/api/gigachat/start":
+                values = {"GIGACHAT_CREDENTIALS": data.get("credentials") or db.setting("giga_creds", ""),
+                          "GIGACHAT_SCOPE": data.get("scope") or db.setting("giga_scope", "GIGACHAT_API_PERS"),
+                          "GIGACHAT_MODEL": data.get("model") or db.setting("giga_model", "GigaChat-2-Max"),
+                          "GIGACHAT_VERIFY_SSL_CERTS": "false",
+                          "GIGACHAT_USE_BUNDLED_CA": "true"}
+                if values["GIGACHAT_CREDENTIALS"]:
+                    db.set_setting("giga_creds", values["GIGACHAT_CREDENTIALS"])
+                    db.set_setting("giga_scope", values["GIGACHAT_SCOPE"])
+                    db.set_setting("giga_model", values["GIGACHAT_MODEL"])
+                proc.write_env(values)
+                return self.send_json(proc.start())
+            if path == "/api/gigachat/stop":
+                return self.send_json(proc.stop())
+            if path == "/api/open-data":
+                target = str(db.DATA)
+                if os.name == "nt":
+                    subprocess.Popen(["explorer", target])
+                else:
+                    subprocess.Popen(["xdg-open", target])
+                return self.send_json({"ok": True, "path": target})
+            if path == "/api/shutdown":
+                threading.Timer(0.4, lambda: os._exit(0)).start()
+                return self.send_json({"ok": True})
+            return self.send_text("not found", 404)
+        except Exception as exc:
+            db.log("error", "http.post_error", {"path": path, "error": repr(exc),
+                                                "tb": traceback.format_exc()[-1200:]})
+            return self.send_json({"error": str(exc)}, 500)
+
+    # ---------- PATCH / DELETE ----------
+    def do_PATCH(self):
+        path, _ = self.route()
+        data = self.body()
+        try:
+            if path.startswith("/api/projects/"):
+                pid = path.split("/")[3]
+                for key in ("name", "folder", "archived"):
+                    if key in data:
+                        db.run(f"UPDATE projects SET {key}=? WHERE id=?", (data[key], pid))
+                if "full_access" in data:
+                    db.run("UPDATE projects SET full_access=? WHERE id=?", (1 if data["full_access"] else 0, pid))
+                return self.send_json(db.one("SELECT * FROM projects WHERE id=?", (pid,)))
+            if path.startswith("/api/chats/"):
+                cid = path.split("/")[3]
+                for key in ("title", "model", "provider", "archived"):
+                    if key in data:
+                        db.run(f"UPDATE chats SET {key}=? WHERE id=?", (data[key], cid))
+                return self.send_json(db.one("SELECT * FROM chats WHERE id=?", (cid,)))
+            if path.startswith("/api/providers/"):
+                name = path.split("/")[3]
+                for key in ("base_url", "model_default", "extra", "label"):
+                    if key in data:
+                        db.run(f"UPDATE providers SET {key}=? WHERE name=?", (data[key], name))
+                if "api_key" in data:
+                    db.run("UPDATE providers SET api_key=? WHERE name=?", (data["api_key"], name))
+                if "enabled" in data:
+                    db.run("UPDATE providers SET enabled=? WHERE name=?", (1 if data["enabled"] else 0, name))
+                return self.send_json({"ok": True})
+            return self.send_text("not found", 404)
+        except Exception as exc:
+            return self.send_json({"error": str(exc)}, 500)
+
+    def do_DELETE(self):
+        path, _ = self.route()
+        try:
+            if path.startswith("/api/projects/"):
+                pid = path.split("/")[3].split("?")[0]
+                db.run("DELETE FROM messages WHERE chat_id IN (SELECT id FROM chats WHERE project_id=?)", (pid,))
+                db.run("DELETE FROM chats WHERE project_id=?", (pid,))
+                db.run("DELETE FROM projects WHERE id=?", (pid,))
+                return self.send_json({"ok": True})
+            if path.startswith("/api/chats/"):
+                cid = path.split("/")[3]
+                db.run("DELETE FROM messages WHERE chat_id=?", (cid,))
+                db.run("DELETE FROM chats WHERE id=?", (cid,))
+                return self.send_json({"ok": True})
+            if path.startswith("/api/memory/"):
+                memory.forget(path.split("/")[3])
+                return self.send_json({"ok": True})
+            if path.startswith("/api/skills/"):
+                sid = path.split("/")[3]
+                row = db.one("SELECT path FROM skills WHERE id=?", (sid,))
+                if row:
+                    Path(row["path"]).unlink(missing_ok=True)
+                    try:
+                        Path(row["path"]).parent.rmdir()
+                    except OSError:
+                        pass
+                db.run("DELETE FROM skills WHERE id=?", (sid,))
+                db.run("DELETE FROM fts_skill WHERE id=?", (sid,))
+                return self.send_json({"ok": True})
+            return self.send_text("not found", 404)
+        except Exception as exc:
+            return self.send_json({"error": str(exc)}, 500)
+
+    # ---------- SSE ----------
+    def stream_chat(self, chat_id: str):
+        data = self.body()
+        text = (data.get("text") or "").strip()
+        if not text:
+            return self.send_json({"error": "пустое сообщение"}, 400)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("Connection", "close")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        def emit(kind: str, payload):
+            try:
+                self.wfile.write(f"event: {kind}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8"))
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                raise SystemExit
+
+        try:
+            agent.run(chat_id, text, emit)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as exc:
+            db.log("error", "sse.error", {"error": repr(exc), "tb": traceback.format_exc()[-1500:]},
+                   chat_id=chat_id)
+            try:
+                emit("error", {"message": f"{type(exc).__name__}: {exc}"})
+            except (BrokenPipeError, ConnectionResetError, SystemExit):
+                pass
+        finally:
+            self.close_connection = True
+
+
+def open_window(port: int) -> None:
+    url = f"http://127.0.0.1:{port}/"
+    chrome = ROOT / "runtime" / "chromium" / "chrome-win64" / "chrome.exe"
+    if not chrome.exists():
+        chrome = ROOT / "runtime" / "chromium" / "chrome.exe"
+    if chrome.exists():
+        profile = db.DATA / "browser-profile"
+        profile.mkdir(parents=True, exist_ok=True)
+        # chrome.exe — лаунчер: он сам выходит через ~0.5с, окно живёт в дочернем
+        # процессе. Поэтому здесь не проверяем код возврата и не перезапускаем.
+        args = [str(chrome), f"--app={url}", f"--user-data-dir={profile}",
+                "--no-first-run", "--no-default-browser-check",
+                "--disable-features=Translate,MediaRouter", "--window-size=1280,860",
+                "--allow-file-access-from-files", "--disk-cache-size=52428800",
+                "--disable-infobars", "--test-type"]
+        try:
+            subprocess.Popen(args, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                             close_fds=True)
+            db.log("info", "browser.launch", {"app": url})
+        except Exception as exc:
+            db.log("warn", "browser.launch_failed", {"error": str(exc)})
+    import webbrowser
+    webbrowser.open(url)
+
+
+def main():
+    db.init()
+    llm.seed_presets()
+    skills.scan()
+    memory.export()
+    if not db.setting("lang"):
+        db.set_setting("lang", "ru")
+        db.set_setting("theme", "dark")
+        db.set_setting("hue", "152")
+        db.set_setting("default_provider", "deepseek")
+        db.set_setting("log_mode", "compact")
+        db.set_setting("agent_name", "Стик")
+    port = free_port(int(os.environ.get("STICK_PORT", "8730")))
+    server = Server(("127.0.0.1", port), Handler)
+    db.log("info", "server.start", {"port": port, "pid": os.getpid()})
+    print(f"\n  СТИК · локальный агент")
+    print(f"  http://127.0.0.1:{port}/")
+    print(f"  данные: {db.DATA}")
+    print("  Ctrl+C — остановить\n")
+    if os.environ.get("STICK_NO_BROWSER") != "1":
+        threading.Timer(0.8, lambda: open_window(port)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n  остановлено")
+    finally:
+        try:
+            proc.stop()
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    main()

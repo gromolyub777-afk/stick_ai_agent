@@ -1,0 +1,98 @@
+"""gpt2giga supervisor: runs the bundled proxy on the stick, keeps its log local."""
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import db
+
+ROOT = db.ROOT
+GIGA_DIR = ROOT / "runtime" / "gpt2giga"
+LOG = db.DATA / "logs" / "gpt2giga.log"
+PROC = None
+
+
+def port_open(port: int = 8090, host: str = "127.0.0.1") -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.6)
+        return sock.connect_ex((host, port)) == 0
+
+
+def env_file() -> Path:
+    return GIGA_DIR / ".env"
+
+
+def write_env(values: dict) -> None:
+    GIGA_DIR.mkdir(parents=True, exist_ok=True)
+    lines = ["# создано панелью настроек стика"]
+    for key, value in values.items():
+        if value != "" and value is not None:
+            lines.append(f"{key}={value}")
+    env_file().write_text("\n".join(lines) + "\n", "utf-8")
+
+
+def status() -> dict:
+    running = PROC is not None and PROC.poll() is None
+    return {"running": running or port_open(), "port": port_open(),
+            "pid": PROC.pid if running else 0, "python": sys.executable,
+            "has_env": env_file().exists(), "log": str(LOG)}
+
+
+def start(wait: int = 40) -> dict:
+    global PROC
+    if port_open():
+        return {"ok": True, "note": "прокси уже слушает 8090", **status()}
+    if PROC is not None and PROC.poll() is None:
+        return {"ok": True, "note": "уже запущен", **status()}
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    GIGA_DIR.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    if env_file().exists():
+        for line in env_file().read_text("utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, _, value = line.partition("=")
+                env[key.strip()] = value.strip()
+    flags = 0
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    log_handle = open(LOG, "a", encoding="utf-8", errors="replace")
+    log_handle.write(f"\n=== start {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n")
+    log_handle.flush()
+    PROC = subprocess.Popen([sys.executable, "-c", "import gpt2giga; gpt2giga.run()"],
+                            cwd=str(GIGA_DIR), env=env, stdout=log_handle,
+                            stderr=subprocess.STDOUT, creationflags=flags)
+    db.log("info", "gpt2giga.start", {"pid": PROC.pid})
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        if port_open():
+            db.log("info", "gpt2giga.ready", {"pid": PROC.pid})
+            return {"ok": True, "note": "запущен", **status()}
+        if PROC.poll() is not None:
+            tail = tail_log(40)
+            db.log("error", "gpt2giga.exited", {"code": PROC.returncode, "tail": tail[-1500:]})
+            return {"ok": False, "error": f"процесс завершился с кодом {PROC.returncode}", "log": tail[-3000:]}
+        time.sleep(0.7)
+    return {"ok": False, "error": "не поднялся за отведённое время", "log": tail_log(40)}
+
+
+def stop() -> dict:
+    global PROC
+    if PROC is not None and PROC.poll() is None:
+        PROC.terminate()
+        try:
+            PROC.wait(8)
+        except subprocess.TimeoutExpired:
+            PROC.kill()
+        db.log("info", "gpt2giga.stop", {"pid": PROC.pid})
+    PROC = None
+    return {"ok": True, **status()}
+
+
+def tail_log(lines: int = 200) -> str:
+    if not LOG.exists():
+        return ""
+    with open(LOG, "r", encoding="utf-8", errors="replace") as fh:
+        return "".join(fh.readlines()[-lines:])
