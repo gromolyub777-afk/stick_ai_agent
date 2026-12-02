@@ -805,9 +805,17 @@ async function boot() {
   renderProjects();
 
   for (const p of S.providers) {
+    if (p.models && p.models.length) S.models[p.name] = p.models.slice();
+  }
+
+  for (const p of S.providers) {
     if (!p.enabled) continue;
-    api(`/api/providers/${p.name}/models`).then((r) => { if (r.models) S.models[p.name] = r.models.slice(0, 40); })
-      .catch(() => {});
+    api(`/api/providers/${p.name}/models`).then((r) => {
+      if (!r.models || !r.models.length) return;
+      const live = r.models.filter((m) => !/embedding|embed|rerank/i.test(m));
+      S.models[p.name] = [...new Set([...(S.models[p.name] || []), ...live])].slice(0, 60);
+      renderModelSelect();
+    }).catch(() => {});
   }
 
   const lastProject = localStorage.getItem('stick.project') || S.boot.projects[0]?.id;
