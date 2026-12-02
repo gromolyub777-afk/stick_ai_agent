@@ -154,6 +154,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.serve_static(path)
             if path == "/api/file":
                 return self.send_file(qs)
+            if path == "/api/ping":
+                return self.send_json({"ok": True, "pid": os.getpid()})
             if path == "/api/bootstrap":
                 return self.send_json({
                     "version": VERSION, "root": str(ROOT),
@@ -438,6 +440,7 @@ def open_window(port: int) -> None:
         args = [str(chrome), f"--app={url}", f"--user-data-dir={profile}",
                 "--no-first-run", "--no-default-browser-check",
                 "--disable-features=Translate,MediaRouter", "--window-size=1280,860",
+                "--disable-background-mode", "--disable-component-update",
                 "--allow-file-access-from-files", "--disk-cache-size=52428800",
                 "--disable-infobars", "--test-type"]
         try:
@@ -451,11 +454,58 @@ def open_window(port: int) -> None:
     webbrowser.open(url)
 
 
+def _pid_alive(pid: int) -> bool:
+    try:
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True,
+                             timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return str(pid).encode() in (out.stdout or b"")
+    except Exception:
+        return False
+
+
+def live_instance() -> int | None:
+    """Порт уже работающего стика (чтобы второй запуск не открывал второе окно)."""
+    try:
+        data = json.loads((db.DATA / "stick.lock").read_text(encoding="utf-8"))
+        port, pid = int(data["port"]), int(data["pid"])
+    except Exception:
+        return None
+    if pid == os.getpid() or not _pid_alive(pid):
+        return None
+    try:
+        import urllib.request
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=1.5) as r:
+            if r.status == 200:
+                return port
+    except Exception:
+        return None
+    return None
+
+
+def stick_window_open(port: int) -> bool:
+    """Есть ли уже живое окно стика на этом порту (чтобы не плодить окна)."""
+    try:
+        ps = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+              "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | "
+              "Select-Object -ExpandProperty CommandLine")
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True,
+                             timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return f"--app=http://127.0.0.1:{port}/" in (out.stdout or b"").decode("utf-8", "replace")
+    except Exception:
+        return False
+
+
 def main():
     db.init()
     llm.seed_presets()
     skills.scan()
     memory.export()
+    other = live_instance()
+    if other:
+        print(f"  стик уже запущен: http://127.0.0.1:{other}/")
+        if os.environ.get("STICK_NO_BROWSER") != "1" and not stick_window_open(other):
+            open_window(other)
+        return
     if not db.setting("lang"):
         db.set_setting("lang", "ru")
         db.set_setting("theme", "dark")
@@ -465,6 +515,11 @@ def main():
         db.set_setting("agent_name", "Стик")
     port = free_port(int(os.environ.get("STICK_PORT", "8730")))
     server = Server(("127.0.0.1", port), Handler)
+    lock = db.DATA / "stick.lock"
+    try:
+        lock.write_text(json.dumps({"port": port, "pid": os.getpid()}), encoding="utf-8")
+    except Exception:
+        pass
     db.log("info", "server.start", {"port": port, "pid": os.getpid()})
     print(f"\n  СТИК · локальный агент")
     print(f"  http://127.0.0.1:{port}/")
@@ -477,6 +532,10 @@ def main():
     except KeyboardInterrupt:
         print("\n  остановлено")
     finally:
+        try:
+            lock.unlink(missing_ok=True)
+        except Exception:
+            pass
         try:
             proc.stop()
         except Exception:
