@@ -92,6 +92,41 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         return parsed.path, urllib.parse.parse_qs(parsed.query)
 
+    # ---------- project files (картинки в чате) ----------
+    FILE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".pdf"}
+
+    def send_file(self, qs):
+        rel = (qs.get("path") or [""])[0].strip()
+        if not rel:
+            return self.send_json({"error": "path required"}, 400)
+        roots = [(Path(r["folder"]) if r["folder"] else (db.DATA / "projects" / r["id"])).resolve()
+                 for r in db.q("SELECT id, folder FROM projects")]
+        roots.append((db.DATA / "projects").resolve())
+        cand = Path(rel)
+        for base in roots:
+            try:
+                p = (cand if cand.is_absolute() else base / cand).resolve()
+                inside = p == base or os.path.commonpath([str(p), str(base)]) == str(base)
+            except Exception:
+                continue
+            if not inside or not p.is_file():
+                continue
+            if p.suffix.lower() not in self.FILE_EXT:
+                return self.send_json({"error": "type not allowed"}, 403)
+            if p.stat().st_size > 30 * 1024 * 1024:
+                return self.send_json({"error": "too large"}, 413)
+            data = p.read_bytes()
+            ctype = mimetypes.guess_type(str(p))[0] or "application/octet-stream"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Disposition", 'inline; filename="%s"' % p.name)
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        return self.send_json({"error": "not found"}, 404)
+
     # ---------- static ----------
     def serve_static(self, path: str):
         rel = "index.html" if path in ("/", "") else path[len("/static/"):]
@@ -117,6 +152,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/" or path.startswith("/static/"):
                 return self.serve_static(path)
+            if path == "/api/file":
+                return self.send_file(qs)
             if path == "/api/bootstrap":
                 return self.send_json({
                     "version": VERSION, "root": str(ROOT),

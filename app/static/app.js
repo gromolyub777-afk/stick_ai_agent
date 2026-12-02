@@ -52,6 +52,10 @@ function md(src) {
   s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, src) => {
+    const url = /^https?:\/\//i.test(src) ? src : '/api/file?path=' + encodeURIComponent(src);
+    return `<a class="img-link" href="${url}" target="_blank" rel="noreferrer"><img class="msg-img" src="${url}" alt="${alt}" loading="lazy"></a>`;
+  });
   s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
   s = s.replace(/^#{1,4} (.+)$/gm, '<h3>$1</h3>');
   s = s.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
@@ -568,12 +572,6 @@ async function loadSettings() {
     el.querySelector('[data-k=base_url]').value = p.base_url || '';
     el.querySelector('[data-k=api_key]').placeholder = p.has_key ? 'ключ сохранён' : 'api key';
     el.querySelector('[data-k=save]').textContent = t('save', 'сохранить');
-    if (p.models && p.models.length) {
-      const chips = document.createElement('div');
-      chips.className = 'mchips';
-      chips.innerHTML = p.models.map((m) => `<span class="mchip${m === p.model_default ? ' def' : ''}">${esc(m)}</span>`).join('');
-      el.appendChild(chips);
-    }
     el.querySelector('[data-k=save]').onclick = async () => {
       const body = { base_url: el.querySelector('[data-k=base_url]').value.trim() };
       const key = el.querySelector('[data-k=api_key]').value.trim();
