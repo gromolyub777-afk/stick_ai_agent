@@ -54,7 +54,8 @@ function md(src) {
   s = s.replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>');
   s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, src) => {
     const url = /^https?:\/\//i.test(src) ? src : '/api/file?path=' + encodeURIComponent(src);
-    return `<a class="img-link" href="${url}" target="_blank" rel="noreferrer"><img class="msg-img" src="${url}" alt="${alt}" loading="lazy"></a>`;
+    const label = esc(alt || src).replace(/"/g, '&quot;');
+    return `<a class="img-link" href="${url}" target="_blank" rel="noreferrer"><img class="msg-img" src="${url}" alt="${label}" loading="lazy"></a>`;
   });
   s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
   s = s.replace(/^#{1,4} (.+)$/gm, '<h3>$1</h3>');
@@ -824,6 +825,16 @@ async function boot() {
   if (lastView && lastView !== 'chat') openView(lastView);
   openView(lastView || 'chat');
 }
+
+// картинка не нашлась (404) — показываем пометку вместо битой иконки
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!img || !img.classList || !img.classList.contains('msg-img')) return;
+  const box = document.createElement('span');
+  box.className = 'img-miss';
+  box.textContent = 'файл не найден: ' + (img.getAttribute('alt') || '');
+  (img.closest('.img-link') || img).replaceWith(box);
+}, true);
 
 boot().catch((err) => {
   document.body.innerHTML = `<pre style="padding:24px;color:#d97a6e">ошибка запуска: ${esc(err.message || err)}</pre>`;

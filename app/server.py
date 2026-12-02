@@ -93,7 +93,7 @@ class Handler(BaseHTTPRequestHandler):
         return parsed.path, urllib.parse.parse_qs(parsed.query)
 
     # ---------- project files (картинки в чате) ----------
-    FILE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".pdf"}
+    FILE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".svg", ".pdf"}
 
     def send_file(self, qs):
         rel = (qs.get("path") or [""])[0].strip()

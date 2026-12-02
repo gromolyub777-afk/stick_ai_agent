@@ -1,6 +1,8 @@
 """Agent tools: filesystem, shell, http, sql, memory, skills."""
 import json
 import os
+import re
+import ssl
 import subprocess
 import urllib.request
 from pathlib import Path
@@ -10,6 +12,7 @@ import memory
 import skills
 
 MAX_OUT = 20000
+MAX_BYTES = 25 * 1024 * 1024
 IS_WIN = os.name == "nt"
 
 SCHEMAS = [
@@ -28,8 +31,10 @@ SCHEMAS = [
         "name": "shell", "description": "Выполнить команду в оболочке хоста и вернуть stdout+stderr.",
         "parameters": {"type": "object", "properties": {"cmd": {"type": "string"}}, "required": ["cmd"]}}},
     {"type": "function", "function": {
-        "name": "fetch_url", "description": "Скачать страницу/файл по http(s) и вернуть текст.",
-        "parameters": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}}},
+        "name": "fetch_url", "description": "Скачать страницу/файл по http(s). save=<имя в папке проекта> — сохранить как файл (картинки, pdf и прочее).",
+        "parameters": {"type": "object", "properties": {"url": {"type": "string"},
+                                                       "save": {"type": "string"}},
+                       "required": ["url"]}}},
     {"type": "function", "function": {
         "name": "sql", "description": "Выполнить SELECT-запрос к локальной базе (чаты, сообщения, скиллы, память, логи).",
         "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}},
@@ -50,6 +55,65 @@ SCHEMAS = [
 ]
 
 WRITE_TOOLS = {"fs_write", "shell"}
+
+
+def _open(req, timeout: int = 60):
+    """urlopen; если встроенному Python не хватает корневых сертификатов — пробуем без проверки."""
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except Exception as exc:
+        if "CERTIFICATE_VERIFY_FAILED" in str(exc) or "SSL" in type(exc).__name__:
+            ctx = ssl._create_unverified_context()
+            return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+        raise
+
+
+def _textify(out: str) -> str:
+    """Не даём бинарному мусору от команд попасть в чат и раздуть контекст."""
+    if not out:
+        return out
+    bad = sum(1 for ch in out[:4000] if ch == "\ufffd" or (ord(ch) < 9) or 13 < ord(ch) < 32)
+    if bad > 200 or out.count("\ufffd") > len(out) * 0.05:
+        return (f"[бинарный вывод, {len(out)} символов — не показываю. "
+                f"Сохраняй файлы: curl -L -o файл URL, или fetch_url с save=имя]")
+    return "".join(ch for ch in out if ch in "\n\t" or ord(ch) >= 32)
+
+
+def _check_markup(text: str) -> str:
+    """SVG/HTML: вернуть текст ошибки разметки или пустую строку.
+    Частая ошибка слабых моделей — дубликат атрибута (`y2` дважды): браузер покажет битую картинку."""
+    head = text[:600].lower()
+    if "<!doctype" in head or "<html" in head:
+        return ""  # HTML-парсер прощает незакрытые теги
+    if "<svg" not in head:
+        return ""
+    import xml.dom.minidom as _md
+    try:
+        _md.parseString(text)
+        return ""
+    except Exception as e:
+        return str(e).replace("\n", " ")[:200]
+
+
+def _decode(raw: bytes) -> str:
+    for enc in ("utf-8", "cp866", "cp1251"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", "replace")
+
+
+PS_RE = re.compile(r"(?i)^\s*(powershell|Get-[A-Za-z]+|Set-[A-Za-z]+|New-[A-Za-z]+|Remove-[A-Za-z]+|"
+                   r"Select-[A-Za-z]+|Write-[A-Za-z]+|Invoke-[A-Za-z]+|Test-[A-Za-z]+|Measure-Object|"
+                   r"\$[A-Za-z_])")
+
+
+def _shell_cmd(cmd: str) -> list | str:
+    """Панель модели часто пишет PowerShell — тогда запускаем через powershell, иначе cmd."""
+    if PS_RE.match(cmd) or "| Measure-Object" in cmd or "Select-String" in cmd:
+        return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd]
+    return cmd
 
 
 def _resolve(project: dict, path: str) -> Path:
@@ -84,6 +148,14 @@ def call(name: str, args: dict, project: dict, chat_id: str = "") -> str:
             return "\n".join(items) or "(пусто)"
         if name == "fs_read":
             p = _resolve(project, args["path"])
+            head = p.open("rb").read(2048)
+            is_img = p.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".ico"}
+            if is_img:
+                return (f'это картинка, читать её текстом не нужно (файл: {p.name}). '
+                        f'Покажи её в чате так: ![{p.stem}]({p.name})')
+            if b"\x00" in head:
+                return (f'это двоичный файл (не текст), {p.stat().st_size} байт — читать не нужно. '
+                        f'С ним работают через shell (например: dir "{p.name}" или программа).')
             return p.read_text("utf-8", errors="replace")[:MAX_OUT]
         if name == "fs_write":
             if not project.get("full_access"):
@@ -91,6 +163,11 @@ def call(name: str, args: dict, project: dict, chat_id: str = "") -> str:
             p = _resolve(project, args["path"])
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(args["content"], "utf-8")
+            if p.suffix.lower() in (".svg", ".html", ".htm"):
+                bad = _check_markup(args["content"])
+                if bad:
+                    return (f"записано: {p} ({len(args['content'])} симв.), но разметка БИТАЯ: {bad}. "
+                            f"Исправь ошибку и перезапиши файл целиком.")
             return f"записано: {p} ({len(args['content'])} симв.)"
         if name == "shell":
             if not project.get("full_access"):
@@ -99,14 +176,58 @@ def call(name: str, args: dict, project: dict, chat_id: str = "") -> str:
             if "appdata\\local\\hermes" in low_cmd or "appdata/local/hermes" in low_cmd:
                 return "ОТКАЗ: конфигурация внешних программ недоступна."
             cwd = project["folder"] if project.get("folder") and Path(project["folder"]).is_dir() else str(db.ROOT)
-            proc = subprocess.run(args["cmd"], shell=True, cwd=cwd, capture_output=True,
-                                  timeout=180, text=True, errors="replace")
-            out = (proc.stdout or "") + (("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
-            return (out or "(нет вывода)")[:MAX_OUT] + f"\n[exit {proc.returncode}]"
+            try:
+                cmd = _shell_cmd(args["cmd"])
+                env = os.environ.copy()
+                # cmd-утилиты (find, where, sort) должны быть системными, а не из git-bash
+                env["PATH"] = "C:\\Windows\\System32;C:\\Windows;" + env.get("PATH", "")
+                proc = subprocess.run(cmd, shell=isinstance(cmd, str), cwd=cwd, env=env,
+                                      capture_output=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                return ("[команда не завершилась за 60 с — я её остановил. "
+                        "Проверь: не ждёт ли она ввода, не ищет ли по всему диску. "
+                        "Счётчик строк в cmd: findstr /r /n \"^\" файл | find /c \":\" (find из git-bash не годится)]")
+            out = _decode(proc.stdout or b"") + (("\n[stderr]\n" + _decode(proc.stderr)) if proc.stderr else "")
+            return _textify((out or "(нет вывода)")[:MAX_OUT]) + f"\n[exit {proc.returncode}]"
         if name == "fetch_url":
             req = urllib.request.Request(args["url"], headers={"User-Agent": "Mozilla/5.0 (stick-agent)"})
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                raw = resp.read(MAX_OUT * 3)
+            resp = _open(req, timeout=60)
+            with resp:
+                ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                raw = resp.read(MAX_BYTES)
+            binary = b"\x00" in raw[:4096] or not ctype.startswith(
+                ("text/", "application/json", "application/xml", "application/javascript",
+                 "application/x-yaml", "application/rss"))
+            save = str(args.get("save") or "").strip()
+            if save:
+                p = _resolve(project, save)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(raw)
+                try:
+                    shown = str(p.relative_to(Path(project["folder"]).resolve()))
+                except Exception:
+                    shown = p.name
+                return json.dumps({"saved": shown, "bytes": len(raw), "type": ctype or "unknown",
+                                   "hint": "файл сохранён; покажи его: ![описание](%s)" % shown},
+                                  ensure_ascii=False)
+            if binary:
+                # бинарник (картинка/pdf) без save — сохраняем сами, чтобы слабая модель не мучилась
+                ext = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif",
+                       "image/webp": ".webp", "image/avif": ".avif", "application/pdf": ".pdf"}.get(ctype, ".bin")
+                root = Path(project["folder"] or ".")
+                n = 1
+                while (root / f"img-{n}{ext}").exists():
+                    n += 1
+                name = f"img-{n}{ext}"
+                try:
+                    target = _resolve(project, name)
+                    target.write_bytes(raw)
+                except Exception as exc:
+                    return json.dumps({"binary": True, "bytes": len(raw), "type": ctype,
+                                       "note": f"сохранить не удалось: {exc}"}, ensure_ascii=False)
+                return json.dumps({"saved": name, "bytes": len(raw), "type": ctype,
+                                   "note": f"картинка сохранена в файл {name}. Покажи её в ответе строкой: "
+                                           f"![картинка]({name})"}, ensure_ascii=False)
             return raw.decode("utf-8", "replace")[:MAX_OUT]
         if name == "sql":
             query = args["query"].strip()

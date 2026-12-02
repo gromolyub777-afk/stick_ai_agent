@@ -1,5 +1,6 @@
 """The agent loop: history -> streaming model -> tools -> repeat, plus skill capture."""
 import json
+import re
 
 import db
 import llm
@@ -9,9 +10,18 @@ import tools
 
 MAX_STEPS = 8
 HISTORY = 30
+_PLACE = re.compile(r"\{(\w+)\}")
 
 SYSTEM = """Ты — {agent_name}, локальный ИИ-агент, живущий на флешке. Платформа: Windows.
 Сегодня {today}. Язык ответа: {lang}.
+
+ГЛАВНОЕ ПРАВИЛО
+- Твои руки — инструменты. Просьба скачать, найти, открыть, прочитать, записать, посчитать,
+  проверить или запустить = ВЫЗОВ ИНСТРУМЕНТА. Ответ «я не могу, у меня нет доступа» запрещён:
+  сначала вызывай инструмент, потом рассказывай результат.
+- Пример: «скинь фото кота» → вызываешь fetch_url {"url": "https://cataas.com/cat",
+  "save": "cat2.jpg"} → в ответе пишешь ![кот](cat2.jpg) и одну строку текста.
+- Сделал вызовы — ОБЯЗАТЕЛЬНО закончи обычным текстом: что сделал, что получилось, где файл.
 
 КОНТЕКСТ ПРОЕКТА
 Проект: {project_name}
@@ -27,8 +37,12 @@ SYSTEM = """Ты — {agent_name}, локальный ИИ-агент, живу�
 
 КАК РАБОТАТЬ
 - Сначала пойми задачу, потом действуй. Многошаговые задачи выполняй сам, не переспрашивая по мелочам.
-- Проверяй факты инструментами (fs_list, fs_read, shell, fetch_url, sql), а не догадками.
+- У тебя есть инструменты и полный доступ к папке проекта. Просьба про интернет, файлы, код или
+  систему — это ПОВОД ВЫЗВАТЬ ИНСТРУМЕНТ, а не повод сказать «я не могу»: сначала вызов, потом ответ.
+- Проверяй факты инструментами (fs_list, fs_read, fs_write, shell, fetch_url, sql), а не догадками.
 - Не выдумывай вывод команд и содержимое файлов. Если инструмент вернул ошибку — скажи прямо.
+- Сделал вызовы инструментов — ОБЯЗАТЕЛЬНО закончи обычным текстом: что сделал, что получилось,
+  где файл. Молча завершать ход после инструментов нельзя, даже если всё уже видно в логе.
 - Перед необратимыми действиями (удаление, перезапись, отправка наружу) предупреди одной строкой.
 - Если задача явно повторяемая (её будут делать снова) — в конце предложи сохранить её как скилл.
 - Отвечай плотно, без воды и комплиментов. Код и команды — в блоках.
@@ -38,6 +52,8 @@ SYSTEM = """Ты — {agent_name}, локальный ИИ-агент, живу�
   лежит в папке проекта, вставь в ответ markdown: ![короткое описание](имя_файла.jpg)
   (путь — относительно папки проекта). Интерфейс отрендерит её в сообщении.
 - Скачал картинку (curl) — сразу покажи её так, не рассказывай, что «не можешь».
+- Качать файл — только в файл: `fetch_url {"url": "...", "save": "имя.jpg"}` или
+  `curl -L -o имя.jpg URL`. Никогда не печатай бинарные данные в чат.
 
 ГРАНИЦЫ ЗНАНИЙ
 - Ты — самостоятельная программа, живущая на флешке. Внешних агентских платформ и их
@@ -59,7 +75,7 @@ def ui_lang() -> str:
 
 def build_system(project: dict, model: str) -> str:
     import time
-    return SYSTEM.format(
+    values = dict(
         agent_name=agent_name(), today=time.strftime("%d.%m.%Y"),
         lang=ui_lang(), project_name=project["name"],
         folder=project["folder"] or "(не задана)", model=model or "(не выбрана)",
@@ -67,6 +83,8 @@ def build_system(project: dict, model: str) -> str:
         memory=memory.digest() or "(пусто)",
         skills=skills.index_for_prompt() or "(пока нет)",
     )
+    # подставляем только известные плейсхолдеры: фигурные скобки в тексте (JSON-примеры) не ломают промпт
+    return _PLACE.sub(lambda m: str(values.get(m.group(1), m.group(0))), SYSTEM)
 
 
 def history(chat_id: str):
@@ -161,6 +179,7 @@ def run(chat_id: str, user_text: str, emit) -> None:
     messages = [{"role": "system", "content": build_system(project, model)}] + history(chat_id)
     schemas = tools._tool_defs(project)
     tool_calls_total = 0
+    seen = {}
 
     for step in range(MAX_STEPS):
         emit("step", {"n": step + 1})
@@ -183,11 +202,24 @@ def run(chat_id: str, user_text: str, emit) -> None:
                 raw = call["function"]["arguments"] or "{}"
                 try:
                     args = json.loads(raw)
+                    if isinstance(args, str):
+                        args = json.loads(args)
                 except json.JSONDecodeError:
+                    args = {}
+                if isinstance(args, dict):
+                    # модели иногда присылают ключи в кавычках ("\"url\"") — чиним
+                    args = {str(k).strip().strip('"'): v for k, v in args.items()}
+                else:
                     args = {}
                 emit("tool_start", {"name": name, "args": raw[:400]})
                 db.log("info", "tool.call", {"name": name, "args": raw[:800]}, chat_id=chat_id)
-                result = tools.call(name, args, project, chat_id)
+                key = (name, raw.strip())
+                if key in seen:
+                    result = ("[этот вызов уже был в этом ходе — результат не изменится, "
+                              "не повторяй его]\n" + seen[key])
+                else:
+                    result = tools.call(name, args, project, chat_id)
+                    seen[key] = result
                 _save(chat_id, "tool", result, None,
                       {"tool_call_id": call.get("id") or name, "name": name})
                 tool_calls_total += 1
@@ -202,6 +234,20 @@ def run(chat_id: str, user_text: str, emit) -> None:
         emit("done", {"ms": resp.get("ms", 0), "usage": usage, "steps": step + 1})
         break
     else:
+        # шаги кончились, а текстового ответа так и не было — просим короткий итог
+        try:
+            tail = messages + [{"role": "user",
+                                "content": "Подведи итог текстом, 2–4 строки: что сделал и что получилось."}]
+            final = llm.stream(provider, model, tail, [],
+                               on_delta=lambda kind, piece: emit("delta", {"kind": kind, "text": piece}),
+                               chat_id=chat_id)
+            text = (final.get("text") or "").strip() or "Готово: инструменты отработали, подробности в логе выше."
+            _save(chat_id, "assistant", text, final.get("reasoning"), None,
+                  (final.get("usage") or {}).get("prompt_tokens", 0),
+                  (final.get("usage") or {}).get("completion_tokens", 0))
+        except Exception as exc:
+            text = f"Готово, но итог не сложился: {exc}"
+            _save(chat_id, "assistant", text)
         emit("done", {"ms": 0, "usage": {}, "steps": MAX_STEPS, "capped": True})
 
     if tool_calls_total >= 2 and not db.one("SELECT id FROM proposals WHERE chat_id=? AND status='new'", (chat_id,)):
