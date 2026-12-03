@@ -20,6 +20,42 @@ def port_open(port: int = 8090, host: str = "127.0.0.1") -> bool:
         return sock.connect_ex((host, port)) == 0
 
 
+def _port_pid(port: int = 8090) -> int:
+    """PID процесса, который слушает порт (0, если никто).
+
+    Нужен, когда прокси остался от прошлого запуска стика: своего subprocess-хэндла
+    на него уже нет (PROC is None), и stop() раньше просто ничего не делал.
+    """
+    try:
+        out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True).stdout
+    except Exception:
+        return 0
+    text = out.decode("cp866", "replace") if isinstance(out, bytes) else str(out)
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[0].upper() == "TCP" and parts[3].upper() == "LISTENING":
+            if parts[1].endswith(f":{port}"):
+                try:
+                    return int(parts[4])
+                except ValueError:
+                    continue
+    return 0
+
+
+def _is_proxy_pid(pid: int) -> bool:
+    """Наш ли это gpt2giga — чтобы не убить чужой сервер на том же порту."""
+    if os.name != "nt":
+        return True
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine"],
+            capture_output=True, timeout=15).stdout
+        return "gpt2giga" in out.decode("utf-8", "replace")
+    except Exception:
+        return False
+
+
 def env_file() -> Path:
     return GIGA_DIR / ".env"
 
@@ -49,9 +85,12 @@ def write_env(values: dict) -> None:
 
 
 def status() -> dict:
-    running = PROC is not None and PROC.poll() is None
+    proc = PROC
+    running = proc is not None and proc.poll() is None
     return {"running": running or port_open(), "port": port_open(),
-            "pid": PROC.pid if running else 0, "python": sys.executable,
+            "pid": proc.pid if proc is not None and running else 0,
+            "port_owner": 0 if running else _port_pid(),
+            "python": sys.executable,
             "has_env": env_file().exists(), "log": str(LOG)}
 
 
@@ -141,22 +180,34 @@ def stop() -> dict:
 
     terminate() на Windows гасит только родителя: воркеры uvicorn остаются жить
     и держат порт 8090, из-за чего после перезапуска стика на 8090 висит
-    «чужой» прокси со старым кэшем токена.
+    «чужой» прокси со старым кэшем токена. Если наш субпроцесс уже потерян
+    (PROC is None), ищем владельца порта и гасим его — но только если это gpt2giga.
     """
     global PROC
-    if PROC is not None and PROC.poll() is None:
-        pid = PROC.pid
+    proc = PROC
+    PROC = None
+    pid = 0
+    owned = False
+    if proc is not None and proc.poll() is None:
+        owned = True
+        pid = proc.pid
+    else:
+        pid = _port_pid()
+        if pid and not _is_proxy_pid(pid):
+            db.log("warn", "gpt2giga.stop_foreign", {"pid": pid})
+            pid = 0
+    if pid:
         if os.name == "nt":
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
-            PROC.terminate()
-        try:
-            PROC.wait(8)
-        except subprocess.TimeoutExpired:
-            PROC.kill()
-        db.log("info", "gpt2giga.stop", {"pid": pid})
-    PROC = None
+        elif proc is not None:
+            proc.terminate()
+        if proc is not None:
+            try:
+                proc.wait(8)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        db.log("info", "gpt2giga.stop", {"pid": pid, "orphan": not owned})
     return {"ok": True, **status()}
 
 
