@@ -6,6 +6,10 @@ const S = {
   boot: null, project: null, chat: null, messages: [], busy: false,
   view: 'chat', i18n: {}, lang: 'ru', providers: [], models: {}, proposals: [],
 };
+// мост к React-острову чата; он читает проект/чат и рендерит ленту сам
+window.STICK = { state: S, md, enhance };
+window.StickShell = { refreshRail() { renderChats(); renderProjects(); updateTopbar(); },
+  refreshChats() { return refreshChats(); } };
 
 /* ---------- api ---------- */
 async function api(path, opts = {}) {
@@ -30,13 +34,62 @@ async function loadLang(lang) {
   for (const el of $$('[data-i18n-ph]')) el.placeholder = t(el.dataset.i18nPh, el.placeholder);
 }
 
-/* ---------- theme ---------- */
+/* ---------- appearance: тема, оттенок, паттерн, маскот ---------- */
+const PATTERN_SVG = {
+  diagonal: (c) => `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22"><path d="M-6 6L6 -6M0 22L22 0M16 28L28 16" fill="none" stroke="${c}" stroke-opacity=".12" stroke-width="1"/></svg>`,
+  dots: (c) => `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"><circle cx="4" cy="4" r="1.15" fill="${c}" fill-opacity=".11"/><circle cx="13" cy="13" r="1.15" fill="${c}" fill-opacity=".11"/></svg>`,
+  diamonds: (c) => `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26"><path d="M13 2L24 13L13 24L2 13Z" fill="none" stroke="${c}" stroke-opacity=".12" stroke-width="1"/></svg>`,
+};
+const PATTERN_SIZE = { diagonal: '22px 22px', dots: '18px 18px', diamonds: '26px 26px' };
+const ACCENT_HUES = [92, 187, 38, 8, 265];
+const appearance = { theme: 'light', hue: 221, pattern: 'none', mascot: true };
+
+function accentColor(hue) {
+  return `hsl(${hue} 72% 58%)`;
+}
+
+function applyAppearance(next = {}) {
+  Object.assign(appearance, next);
+  const root = document.documentElement;
+  const hue = +appearance.hue || 221;
+  const pattern = PATTERN_SVG[appearance.pattern] ? appearance.pattern : 'none';
+  const mascot = appearance.mascot !== false && appearance.mascot !== '0' && appearance.mascot !== 0;
+  root.dataset.theme = appearance.theme === 'light' ? 'light' : 'dark';
+  root.dataset.pattern = pattern;
+  root.dataset.mascot = mascot ? 'on' : 'off';
+  root.style.setProperty('--h', hue);
+  if (pattern === 'none') {
+    root.style.setProperty('--chat-pattern', 'none');
+    root.style.setProperty('--chat-pattern-size', 'auto');
+  } else {
+    const svg = PATTERN_SVG[pattern](accentColor(hue));
+    root.style.setProperty('--chat-pattern', `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
+    root.style.setProperty('--chat-pattern-size', PATTERN_SIZE[pattern]);
+  }
+  // синхронизация контролов в «Настройки → Вид»
+  const themeSel = $('#set-theme'); if (themeSel) themeSel.value = root.dataset.theme;
+  const hueRange = $('#set-hue'); if (hueRange) hueRange.value = hue;
+  const hueOut = $('#hue-val'); if (hueOut) hueOut.value = hue;
+  for (const b of $$('#accent-presets [data-hue]')) {
+    const on = +b.dataset.hue === hue;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+  for (const b of $$('#set-pattern [data-pattern]')) {
+    const on = b.dataset.pattern === pattern;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+  const box = $('#set-mascot'); if (box) box.checked = mascot;
+  window.dispatchEvent(new CustomEvent('stick:appearance', { detail: { ...appearance } }));
+}
+
 function applyTheme(theme, hue) {
-  document.documentElement.dataset.theme = theme || 'dark';
-  document.documentElement.style.setProperty('--h', hue ?? 152);
-  $('#set-theme').value = theme || 'dark';
-  $('#set-hue').value = hue ?? 152;
-  $('#hue-val').value = hue ?? 152;
+  applyAppearance({ theme, hue });
+}
+
+function saveAppearance(body) {
+  api('/api/settings', { method: 'POST', body }).catch(() => {});
 }
 
 /* ---------- markdown ---------- */
@@ -44,8 +97,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 
 function md(src) {
   const blocks = [];
-  let s = String(src ?? '').replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) => {
-    blocks.push(`<pre><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
+  let s = String(src ?? '').replace(/```([\w+#-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+    const language = (lang || 'text').toLowerCase();
+    blocks.push(`<pre class="code" data-lang="${esc(language)}"><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
     return `\u0000${blocks.length - 1}\u0000`;
   });
   s = esc(s);
@@ -62,6 +116,13 @@ function md(src) {
   s = s.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
   s = s.replace(/^\s*[-*•] (.+)$/gm, '<li>$1</li>');
   s = s.replace(/(?:<li>[\s\S]*?<\/li>\s*)+/g, (m) => '<ul>' + m + '</ul>');
+  // simple pipe tables: | a | b |  /  |---|---|
+  s = s.replace(/^\|(.+)\|\s*\n\|[\s:|-]+\|\s*\n((?:\|.*\|\s*\n?)*)/gm, (_, head, body) => {
+    const th = lineCells(head, 'th');
+    const rows = body.split('\n').filter((l) => l.trim().startsWith('|'))
+      .map((l) => `<tr>${lineCells(l, 'td')}</tr>`).join('');
+    return `<table><thead><tr>${th}</tr></thead><tbody>${rows}</tbody></table>`;
+  });
   s = s.split(/\n{2,}/).map((p) => {
     const trimmed = p.trim();
     if (!trimmed) return '';
@@ -70,6 +131,82 @@ function md(src) {
   }).join('\n');
   s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => blocks[+i]);
   return s;
+}
+
+function lineCells(line, tag) {
+  const parts = line.split('|');
+  if (!parts[0].trim()) parts.shift();
+  if (parts.length && !parts[parts.length - 1].trim()) parts.pop();
+  return parts.map((c) => `<${tag}>${c.trim()}</${tag}>`).join('');
+}
+
+/* ---------- code blocks: highlight, copy, collapse ---------- */
+const KEYWORDS = /\b(?:const|let|var|function|return|if|else|elif|for|while|do|switch|case|break|continue|new|class|extends|import|from|export|default|async|await|try|catch|finally|throw|typeof|instanceof|in|of|null|undefined|True|False|None|def|lambda|with|as|pass|raise|yield|self|print|SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|JOIN|GROUP|ORDER|LIMIT|CREATE|TABLE|begin|end|then|fi|done|echo|export|local|set|cd|mkdir|rm|cp|mv)\b/;
+const LITERALS = /\b(?:true|false|null|undefined|True|False|None)\b/g;
+
+function paintCode(codeEl) {
+  const lang = (codeEl.parentElement?.dataset.lang || 'text').toLowerCase();
+  const known = /^(js|javascript|ts|typescript|jsx|tsx|json|py|python|sh|bash|shell|zsh|ps1|powershell|sql|html|xml|css|yaml|yml|md|markdown|diff|text|txt)$/.test(lang);
+  if (!known || lang === 'text' || lang === 'txt') return;
+  const raw = codeEl.textContent;
+  if (!raw || raw.length > 120000) return;
+  const rx = /(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|--[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\b(?:const|let|var|function|return|if|else|elif|for|while|do|switch|case|break|continue|new|class|extends|import|from|export|default|async|await|try|catch|finally|throw|typeof|instanceof|null|undefined|True|False|None|def|lambda|with|as|pass|raise|yield|self|print|SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|JOIN|GROUP|ORDER|LIMIT|CREATE|TABLE)\b|(\b\d+(?:\.\d+)?\b)/g;
+  let out = '', last = 0, m;
+  while ((m = rx.exec(raw))) {
+    out += esc(raw.slice(last, m.index));
+    const cls = m[1] ? 'tok-com' : m[2] ? 'tok-str' : m[3] ? 'tok-kw' : 'tok-num';
+    out += `<span class="${cls}">${esc(m[0])}</span>`;
+    last = m.index + m[0].length;
+  }
+  out += esc(raw.slice(last));
+  codeEl.innerHTML = out;
+}
+
+function enhance(root) {
+  for (const pre of root.querySelectorAll('pre.code')) {
+    if (pre.dataset.ready) continue;
+    pre.dataset.ready = '1';
+    const codeEl = pre.querySelector('code');
+    if (codeEl) paintCode(codeEl);
+    const bar = document.createElement('div');
+    bar.className = 'code-bar';
+    const lang = pre.dataset.lang || 'code';
+    const tag = document.createElement('span');
+    tag.className = 'code-lang';
+    tag.textContent = lang;
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'code-copy';
+    copy.textContent = t('copy', 'копировать');
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(codeEl?.innerText || '');
+        copy.textContent = t('copied', 'скопировано');
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(codeEl);
+        const sel = getSelection();
+        sel.removeAllRanges(); sel.addRange(range);
+        copy.textContent = t('copy_manual', 'Ctrl+C');
+      }
+      setTimeout(() => { copy.textContent = t('copy', 'копировать'); }, 1600);
+    };
+    bar.append(tag, copy);
+    pre.prepend(bar);
+    const lines = (codeEl?.textContent || '').split('\n').length;
+    if (lines > 28) {
+      pre.classList.add('code-long');
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'code-toggle';
+      toggle.textContent = t('expand', 'развернуть') + ` · ${lines}`;
+      toggle.onclick = () => {
+        const open = pre.classList.toggle('code-open');
+        toggle.textContent = open ? t('collapse', 'свернуть') : t('expand', 'развернуть') + ` · ${lines}`;
+      };
+      bar.appendChild(toggle);
+    }
+  }
 }
 
 /* ---------- rail ---------- */
@@ -116,7 +253,11 @@ async function selectProject(id) {
   updateTopbar();
   const chats = chatsOf(id);
   if (chats.length) await openChat(chats[0].id);
-  else openView('chat');
+  else {
+    openView('chat');
+    window.__pendingChat = { chat: null, project: S.project };
+    window.StickChat?.open(null, S.project);
+  }
   localStorage.setItem('stick.project', id);
 }
 
@@ -125,10 +266,69 @@ async function openChat(id) {
   const chat = S.boot.chats.find((c) => c.id === id) || { id, title: 'чат' };
   S.chat = chat;
   localStorage.setItem('stick.chat', id);
-  S.messages = await api(`/api/chats/${id}/messages`);
-  renderChats(); updateTopbar(); renderThread(); openView('chat');
-  refreshContext();
+  renderChats(); updateTopbar(); openView('chat');
+  // ленту, композер, вложения, агентов и дерево субагентов рисует React
+  window.__pendingChat = { chat, project: S.project };
+  window.StickChat?.open(chat, S.project);
 }
+
+/* ---------- server state sync ----------
+   Раньше опрос включался только если при открытии чата уже шла генерация.
+   Если её запускали из другой вкладки/клиента, лента оставалась старой до F5.
+   Теперь чат опрашивается всегда, пока открыт: new last_id -> перечитать. */
+let watchTimer = 0;
+let activeCheck = null;
+async function watchRun(id) {
+  clearInterval(watchTimer); watchTimer = 0;
+  const hint = $('#composer-hint');
+  let sawRunning = false;
+
+  const setRunning = (on) => {
+    if (on && !sawRunning) {
+      sawRunning = true;
+      if (hint && !hint.dataset.base) {
+        hint.dataset.base = hint.textContent;
+        hint.textContent = t('generating', 'генерация уже идёт — жду результат…');
+      }
+      if (!S.ctrl) setBusy(true);
+    } else if (!on && sawRunning) {
+      if (hint && hint.dataset.base) {
+        hint.textContent = hint.dataset.base;
+        delete hint.dataset.base;
+      }
+      if (!S.ctrl) setBusy(false);
+    }
+  };
+
+  const check = async () => {
+    // локальная генерация сама управляет кнопкой и статусом — не мешаем ей
+    if (S.ctrl || !S.chat || S.chat.id !== id) {
+      clearInterval(watchTimer); watchTimer = 0;
+      if (activeCheck === check) activeCheck = null;
+      return false;
+    }
+    let st;
+    try { st = await api(`/api/chats/${id}/state`); } catch { return true; }
+    if (S.ctrl || !S.chat || S.chat.id !== id) return false;
+    setRunning(!!st.running);
+    if ((st.last_id || 0) === (S.rowKey || 0)) return true;
+    const rows = await api(`/api/chats/${id}/messages`);
+    if (S.ctrl || !S.chat || S.chat.id !== id) return false;
+    S.rowKey = rows.length ? rows[rows.length - 1].id : 0;
+    S.messages = groupMessages(rows);
+    renderThread({ preserveScroll: true });
+    refreshContext();
+    return true;
+  };
+  activeCheck = check;
+  await check();
+  if (S.chat?.id === id && !S.ctrl) watchTimer = setInterval(check, 3000);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && activeCheck) activeCheck();
+});
+window.addEventListener('focus', () => { if (activeCheck) activeCheck(); });
 
 /* ---------- контекст: сколько занято и сжатие ---------- */
 function fmtTok(n) {
@@ -265,52 +465,177 @@ async function saveChatModel(provider, model) {
   renderModelSelect();
 }
 
+const IMG_RE = /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i;
+
+function groupMessages(rows) {
+  const turns = [];
+  let cur = null;
+  for (const row of rows) {
+    if (row.role === 'user') {
+      cur = null;
+      turns.push({ role: 'user', content: row.content || '', id: row.id });
+      continue;
+    }
+    if (!cur) {
+      cur = { role: 'assistant', parts: [], content: '', reasoning: '', tin: 0, tout: 0 };
+      turns.push(cur);
+    }
+    if (row.role === 'assistant') {
+      if (row.reasoning) cur.reasoning += (cur.reasoning ? '\n' : '') + row.reasoning;
+      cur.tin += row.tin || 0;
+      cur.tout += row.tout || 0;
+      if ((row.content || '').trim()) cur.parts.push({ type: 'text', text: row.content });
+      let calls = [];
+      try { calls = JSON.parse(row.tools || '[]'); } catch { calls = []; }
+      if (Array.isArray(calls)) {
+        for (const c of calls) {
+          cur.parts.push({ type: 'tool', id: c.id || '', name: c.function?.name || 'tool',
+            args: c.function?.arguments || '', result: '' });
+        }
+      }
+    } else if (row.role === 'tool') {
+      let meta = {};
+      try { meta = JSON.parse(row.tools || '{}'); } catch { meta = {}; }
+      const cid = meta.tool_call_id || '';
+      let part = null;
+      for (let i = cur.parts.length - 1; i >= 0; i -= 1) {
+        const p = cur.parts[i];
+        if (p.type === 'tool' && (p.id === cid || (!p.result && p.name === meta.name))) { part = p; break; }
+      }
+      if (!part) {
+        part = { type: 'tool', id: cid, name: meta.name || 'tool', args: '', result: '' };
+        cur.parts.push(part);
+      }
+      part.result = row.content || '';
+    }
+  }
+  return turns;
+}
+
+function imageFromResult(result) {
+  const text = String(result || '').trim();
+  if (!text.startsWith('{') && !text.startsWith('[')) return '';
+  let data;
+  try { data = JSON.parse(text); } catch { return ''; }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return '';
+  for (const key of ['saved', 'path', 'file', 'url', 'image', 'src']) {
+    const val = data[key];
+    if (typeof val === 'string' && IMG_RE.test(val.trim())) return val.trim();
+  }
+  return '';
+}
+
+function toolNode(part) {
+  const d = document.createElement('details');
+  d.className = 'tool';
+  const result = part.result || '';
+  d.open = !!result && result.length <= 420;
+  const summary = document.createElement('summary');
+  const icon = document.createElement('span');
+  icon.className = 'tool-icon';
+  icon.textContent = result ? '✓' : '…';
+  const name = document.createElement('b');
+  name.textContent = part.name || 'tool';
+  const args = document.createElement('span');
+  args.className = 'tool-hint';
+  args.textContent = (part.args || '').slice(0, 120);
+  summary.append(icon, name, args);
+  d.appendChild(summary);
+  const box = document.createElement('div');
+  box.className = 'tool-body';
+  if (part.args) {
+    const a = document.createElement('pre');
+    a.className = 'tool-args';
+    a.textContent = part.args;
+    box.appendChild(a);
+  }
+  if (result) {
+    const img = imageFromResult(result);
+    if (img) {
+      const url = /^https?:\/\//i.test(img) ? img : '/api/file?path=' + encodeURIComponent(img);
+      const link = document.createElement('a');
+      link.className = 'img-link';
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noreferrer';
+      const im = document.createElement('img');
+      im.className = 'msg-img';
+      im.src = url;
+      im.alt = part.name || 'файл';
+      im.loading = 'lazy';
+      link.appendChild(im);
+      box.appendChild(link);
+    }
+    const pre = document.createElement('pre');
+    pre.textContent = result;
+    box.appendChild(pre);
+  }
+  d.appendChild(box);
+  return d;
+}
+
 function msgNode(m) {
   const el = document.createElement('article');
   el.className = 'msg ' + m.role;
-  const label = m.role === 'user' ? t('you', 'вы') : (m.role === 'assistant' ? (S.boot.settings.agent_name || 'стик') : m.role);
+  const label = m.role === 'user' ? t('you', 'вы') : (S.boot.settings.agent_name || 'стик');
   const head = document.createElement('div');
   head.className = 'msg-head';
   head.textContent = label;
   if (m.role === 'assistant' && (m.tin || m.tout)) {
     const meta = document.createElement('span');
-    meta.style.cssText = 'margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--faint)';
+    meta.className = 'msg-usage';
     meta.textContent = `${m.tin || 0}→${m.tout || 0}`;
     head.appendChild(meta);
   }
+  el.appendChild(head);
+
+  if (m.role === 'user') {
+    const body = document.createElement('div');
+    body.className = 'msg-body';
+    body.innerHTML = md(m.content || '');
+    el.appendChild(body);
+    return el;
+  }
+
   const body = document.createElement('div');
   body.className = 'msg-body';
-  body.innerHTML = md(m.content || '');
-  el.appendChild(head);
   if (m.reasoning) {
     const r = document.createElement('details');
     r.className = 'reasoning';
-    r.innerHTML = `<summary style="cursor:pointer;font-size:11px;color:var(--faint)">${t('reasoning', 'рассуждение')}</summary>` + esc(m.reasoning.slice(0, 4000));
-    body.prepend(r);
+    const sum = document.createElement('summary');
+    sum.textContent = t('reasoning', 'рассуждение');
+    const pre = document.createElement('pre');
+    pre.textContent = m.reasoning.slice(0, 60000);
+    r.append(sum, pre);
+    body.appendChild(r);
+  }
+  const parts = m.parts || (m.content ? [{ type: 'text', text: m.content }] : []);
+  for (const part of parts) {
+    if (part.type === 'tool') {
+      body.appendChild(toolNode(part));
+    } else if (part.text) {
+      const div = document.createElement('div');
+      div.className = 'md-part';
+      div.innerHTML = md(part.text);
+      body.appendChild(div);
+    }
   }
   el.appendChild(body);
-  if (m.tools) {
-    try {
-      for (const call of JSON.parse(m.tools)) {
-        const d = document.createElement('details');
-        d.className = 'tool';
-        d.innerHTML = `<summary>⚙ <b>${esc(call.function?.name || 'tool')}</b> ${esc((call.function?.arguments || '').slice(0, 120))}</summary>`;
-        el.appendChild(d);
-      }
-    } catch { /* ignore */ }
-  }
+  enhance(body);
   return el;
 }
 
-function renderThread() {
+function renderThread(opts = {}) {
   const thread = $('#thread');
+  // если человек читает старые сообщения, обновление не должно дёргать его вниз
+  const near = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 140;
   thread.innerHTML = '';
   if (!S.messages.length) {
     thread.appendChild(buildEmpty());
     return;
   }
   for (const m of S.messages) thread.appendChild(msgNode(m));
-  thread.scrollTop = thread.scrollHeight;
+  if (!opts.preserveScroll || near) thread.scrollTop = thread.scrollHeight;
 }
 
 function buildEmpty() {
@@ -381,9 +706,15 @@ async function send() {
     const chat = await api('/api/chats', { method: 'POST', body: { project_id: S.project.id } });
     S.boot.chats.unshift(chat);
     S.chat = chat;
+    S.messages = [];
+    S.rowKey = 0;
     renderChats();
   }
+  const chatId = S.chat.id;
+  const sameChat = () => S.chat?.id === chatId;
   S.busy = true;
+  clearInterval(watchTimer); watchTimer = 0;
+  activeCheck = null;
   setBusy(true);
   input.value = '';
   autosize(input);
@@ -393,19 +724,39 @@ async function send() {
   $('#thread').appendChild(msgNode(userMsg));
   const art = document.createElement('article');
   art.className = 'msg assistant';
-  art.innerHTML = `<div class="msg-head">${esc(S.boot.settings.agent_name || 'стик')}</div><div class="msg-body"></div>`;
+  art.innerHTML = `<div class="msg-head">${esc(S.boot.settings.agent_name || 'стик')}</div>
+    <div class="msg-status"></div><div class="msg-body"></div>`;
   $('#thread').appendChild(art);
   const body = art.querySelector('.msg-body');
-  let buffer = '', reasonBuf = '', frame = 0, reasonEl = null;
+  const statusEl = art.querySelector('.msg-status');
+  const toolsEl = document.createElement('div');
+  toolsEl.className = 'msg-tools';
+  body.append(toolsEl);
+  const textEl = document.createElement('div');
+  textEl.className = 'md-part';
+  body.prepend(textEl);
+  const setStatus = (txt) => { if (statusEl) statusEl.textContent = txt || ''; };
+  let buffer = '', reasonBuf = '', frame = 0, reasonEl = null, sentAny = false;
+
+  const atBottom = () => {
+    const t = $('#thread');
+    return !t || (t.scrollHeight - t.scrollTop - t.clientHeight) < 140;
+  };
   const paint = () => {
     frame = 0;
-    body.innerHTML = (reasonEl ? reasonEl.outerHTML : '') + md(buffer) + '<span class="cursor"></span>';
-    $('#thread').scrollTop = $('#thread').scrollHeight;
+    const stick = atBottom();
+    if (reasonEl) {
+      const pre = reasonEl.querySelector('pre');
+      if (pre) pre.textContent = reasonBuf.slice(0, 60000);
+    }
+    textEl.innerHTML = md(buffer) + (S.busy ? '<span class="cursor"></span>' : '');
+    enhance(textEl);
+    const t = $('#thread');
+    if (stick && t) t.scrollTop = t.scrollHeight;
   };
   const schedule = () => { if (!frame) frame = requestAnimationFrame(paint); };
-  const toolBox = document.createElement('div');
 
-  let ctrl = null, watchdog = 0, lastEvent = Date.now();
+  let ctrl = null, watchdog = 0, lastEvent = Date.now(), rejected = false;
   try {
     ctrl = new AbortController();
     S.ctrl = ctrl;
@@ -416,11 +767,19 @@ async function send() {
         ctrl.abort();
       }
     }, 15000);
-    const res = await fetch(`/api/chats/${S.chat.id}/send`, {
+    const res = await fetch(`/api/chats/${chatId}/send`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }), signal: ctrl.signal,
     });
-    if (!res.ok) throw new Error((await res.text()).slice(0, 300));
+    if (!res.ok) {
+      let msg = (await res.text()).slice(0, 300);
+      try { msg = JSON.parse(msg).error || msg; } catch { /* plain text */ }
+      if (res.status === 409) {
+        rejected = true;
+        msg = t('already_running', 'в этом чате уже идёт генерация — дождитесь ответа');
+      }
+      throw new Error(msg);
+    }
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = '';
@@ -441,52 +800,88 @@ async function send() {
         if (!data) continue;
         let payload = {};
         try { payload = JSON.parse(data); } catch { continue; }
-        if (ev === 'delta') {
+        if (ev === 'step') {
+          setStatus(t('thinking', 'думаю…'));
+        } else if (ev === 'delta') {
+          sentAny = true;
           if (payload.kind === 'reasoning') {
             reasonBuf += payload.text;
             if (!reasonEl) {
               reasonEl = document.createElement('details');
               reasonEl.className = 'reasoning';
-              reasonEl.open = true;
+              const sum = document.createElement('summary');
+              sum.textContent = t('reasoning', 'рассуждение');
+              reasonEl.append(sum, document.createElement('pre'));
+              body.prepend(reasonEl);
             }
-            reasonEl.innerHTML = `<summary style="cursor:pointer;font-size:11px;color:var(--faint)">${esc(t('reasoning', 'рассуждение'))}</summary>` + esc(reasonBuf.slice(0, 4000));
+            setStatus(t('reasoning_status', 'рассуждаю…'));
           } else {
             buffer += payload.text;
           }
           schedule();
         } else if (ev === 'tool_start') {
-          const d = document.createElement('details');
-          d.className = 'tool';
-          d.open = true;
-          d.innerHTML = `<summary>⚙ <b>${esc(payload.name)}</b> ${esc((payload.args || '').slice(0, 140))}</summary><pre>…</pre>`;
-          toolBox.appendChild(d);
-          art.appendChild(toolBox);
-          $('#thread').scrollTop = $('#thread').scrollHeight;
+          const part = { type: 'tool', name: payload.name, args: payload.args || '', result: '' };
+          const d = toolNode(part);
+          d.open = false;
+          toolsEl.appendChild(d);
+          setStatus(`${t('calling', 'вызываю')} ${payload.name}…`);
+          if (atBottom()) $('#thread').scrollTop = $('#thread').scrollHeight;
+          paint();
         } else if (ev === 'tool_result') {
-          const last = toolBox.lastElementChild;
-          if (last) last.querySelector('pre').textContent = payload.result || '';
-          $('#thread').scrollTop = $('#thread').scrollHeight;
+          const last = toolsEl.lastElementChild;
+          if (last) {
+            const box = last.querySelector('.tool-body');
+            if (box) {
+              const pre = document.createElement('pre');
+              pre.textContent = payload.result || '';
+              const img = imageFromResult(payload.result || '');
+              if (img) {
+                const url = /^https?:\/\//i.test(img) ? img : '/api/file?path=' + encodeURIComponent(img);
+                const link = document.createElement('a');
+                link.className = 'img-link'; link.href = url; link.target = '_blank'; link.rel = 'noreferrer';
+                const im = document.createElement('img');
+                im.className = 'msg-img'; im.src = url; im.alt = payload.name || ''; im.loading = 'lazy';
+                link.appendChild(im);
+                box.prepend(link);
+              }
+              box.appendChild(pre);
+            }
+            const icon = last.querySelector('.tool-icon');
+            if (icon) icon.textContent = '✓';
+          }
+          const box = toolsEl.lastElementChild;
+          if (box && (payload.result || '').length <= 420) box.open = true;
+          setStatus(t('thinking', 'думаю…'));
+          if (atBottom()) $('#thread').scrollTop = $('#thread').scrollHeight;
         } else if (ev === 'done') {
-          body.innerHTML = (reasonEl ? reasonEl.outerHTML : '') + md(buffer);
-          S.messages.push({ role: 'assistant', content: buffer, reasoning: reasonBuf });
+          S.busy = false;
+          setStatus('');
+          paint();
+          if (sameChat()) S.messages.push({ role: 'assistant', content: buffer, reasoning: reasonBuf,
+            parts: [{ type: 'text', text: buffer }], tin: payload.usage?.prompt_tokens || 0,
+            tout: payload.usage?.completion_tokens || 0 });
           if (payload.usage) {
             const meta = art.querySelector('.msg-head');
             const span = document.createElement('span');
-            span.style.cssText = 'margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--faint)';
+            span.className = 'msg-usage';
             span.textContent = `${payload.usage.prompt_tokens || 0}→${payload.usage.completion_tokens || 0} · ${payload.ms || 0}ms`;
             meta.appendChild(span);
           }
-          refreshContext();
+          if (sameChat()) refreshContext();
         } else if (ev === 'context') {
           renderContext(payload);
         } else if (ev === 'stopped') {
+          S.busy = false;
           buffer = buffer || (payload.text || '');
-          body.innerHTML = (reasonEl ? reasonEl.outerHTML : '') + md(buffer) + '<p class="hint">⏹ остановлено</p>';
-          if (S.messages[S.messages.length - 1]?.role !== 'assistant') {
-            S.messages.push({ role: 'assistant', content: buffer });
+          setStatus('');
+          paint();
+          if (sameChat() && S.messages[S.messages.length - 1]?.role !== 'assistant') {
+            S.messages.push({ role: 'assistant', content: buffer, reasoning: reasonBuf,
+              parts: [{ type: 'text', text: buffer }] });
           }
         } else if (ev === 'error') {
-          body.innerHTML = `<p style="color:#d97a6e">${esc(payload.message || 'ошибка')}</p>`;
+          setStatus('');
+          textEl.innerHTML = `<p style="color:#d97a6e">${esc(payload.message || 'ошибка')}</p>`;
         } else if (ev === 'repeat_hint') {
           $('#composer-hint').textContent = t('repeat_hint', `похожая задача уже была (совпадение ${Math.round((payload.similarity || 0) * 100)}%)`);
         } else if (ev === 'skill_offer') {
@@ -494,23 +889,45 @@ async function send() {
         }
       }
     }
-    if (!buffer && !body.textContent.trim()) body.innerHTML = '<p class="hint">(пустой ответ)</p>';
+    if (!buffer && !textEl.textContent.trim()) textEl.innerHTML = '<p class="hint">(пустой ответ)</p>';
     await refreshChats();
     const row = S.boot.chats.find((c) => c.id === S.chat.id);
     if (row) $('#title').textContent = row.title;
   } catch (err) {
-    if (S.stopping || err.name === 'AbortError') {
-      body.innerHTML = (reasonEl ? reasonEl.outerHTML : '') + md(buffer) + '<p class="hint">⏹ остановлено</p>';
-      if (buffer && S.messages[S.messages.length - 1]?.role !== 'assistant') {
-        S.messages.push({ role: 'assistant', content: buffer });
+    if (rejected) {
+      // сервер отказал: локальная реплика не сохранена — перечитываем историю,
+      // чтобы в ленте не осталось фантомного сообщения и второго пузыря
+      setStatus('');
+      S.ctrl = null;
+      setBusy(false);
+      try {
+        if (sameChat()) {
+          const rows = await api(`/api/chats/${chatId}/messages`);
+          S.rowKey = rows.length ? rows[rows.length - 1].id : 0;
+          S.messages = groupMessages(rows);
+          renderThread({ preserveScroll: true });
+          refreshContext();
+          watchRun(chatId);
+        }
+      } catch { /* чат могли закрыть */ }
+    } else if (S.stopping || err.name === 'AbortError') {
+      buffer = buffer || '';
+      setStatus('');
+      paint();
+      textEl.insertAdjacentHTML('beforeend', '<p class="hint">⏹ остановлено</p>');
+      if (buffer && sameChat() && S.messages[S.messages.length - 1]?.role !== 'assistant') {
+        S.messages.push({ role: 'assistant', content: buffer, parts: [{ type: 'text', text: buffer }] });
       }
     } else {
-      body.innerHTML = `<p style="color:#d97a6e">${esc(String(err.message || err))}</p>`;
+      setStatus('');
+      textEl.innerHTML = `<p style="color:#d97a6e">${esc(String(err.message || err))}</p>`;
     }
   } finally {
     clearInterval(watchdog);
     S.ctrl = null;
-    setBusy(false);
+    if (!rejected) setBusy(false);
+    // offerNode живёт только в DOM; перечитывание истории сразу его снесёт
+    if (!rejected && sameChat() && !art.querySelector('.offer')) watchRun(chatId);
     input.focus();
     if (reasonEl) reasonEl.open = false;
   }
@@ -646,9 +1063,17 @@ async function loadGiga() {
 async function loadSettings() {
   const b = S.boot;
   $('#set-name').value = b.settings.agent_name || '';
-  $('#set-hue').value = b.settings.hue || 152;
-  $('#hue-val').value = b.settings.hue || 152;
-  $('#set-theme').value = b.settings.theme || 'dark';
+  applyAppearance({
+    theme: b.settings.theme || 'light',
+    hue: +(b.settings.hue || 221),
+    pattern: b.settings.pattern || 'none',
+    mascot: b.settings.mascot === undefined || b.settings.mascot === null ? true : String(b.settings.mascot) !== '0',
+  });
+  $('#set-subagents-mode').value = b.settings.subagents_mode || 'main';
+  $('#set-subagents-limit').value = b.settings.subagents_limit || 4;
+  $('#set-subagents-timeout').value = b.settings.subagents_timeout || 180;
+  $('#set-subagents-write').checked = b.settings.subagents_write === '1';
+  $('#set-attach-any').checked = b.settings.attach_allow_any !== '0';
   $('#storage-info').textContent = `${b.root} · база ${b.data_size || '—'}`;
   const sel = $('#set-provider');
   sel.innerHTML = '';
@@ -774,6 +1199,7 @@ function projectModal(p = null) {
           S.project = null; S.chat = null; S.messages = [];
           localStorage.removeItem('stick.project');
           renderProjects(); renderChats(); renderThread(); updateTopbar();
+          window.StickChat?.open(null, null);
         }
       } else {
         renderProjects(); renderChats(); updateTopbar();
@@ -805,15 +1231,21 @@ function chatMenu(c, anchor) {
   form.querySelector('[data-arch]').onclick = async () => {
     await api('/api/chats/' + c.id, { method: 'PATCH', body: { archived: 1 } });
     S.boot.chats = S.boot.chats.filter((x) => x.id !== c.id);
-    if (S.chat?.id === c.id) { S.chat = null; renderThread(); }
-    renderChats(); $('#title').textContent = S.project?.name || '—';
+    if (S.chat?.id === c.id) {
+      S.chat = null; renderThread();
+      window.StickChat?.open(null, S.project);
+    }
+    renderChats(); $('#title').textContent = S.project?.name || '-';
     closeModal();
   };
   form.querySelector('[data-del]').onclick = async () => {
     if (!confirm(t('confirm_del', 'Удалить безвозвратно?'))) return;
     await api('/api/chats/' + c.id, { method: 'DELETE' });
     S.boot.chats = S.boot.chats.filter((x) => x.id !== c.id);
-    if (S.chat?.id === c.id) { S.chat = null; S.messages = []; renderThread(); }
+    if (S.chat?.id === c.id) {
+      S.chat = null; S.messages = []; renderThread();
+      window.StickChat?.open(null, S.project);
+    }
     renderChats(); closeModal();
   };
 }
@@ -892,12 +1324,29 @@ function wire() {
   $('#giga-stop').onclick = async () => { await api('/api/gigachat/stop', { method: 'POST', body: {} }); loadGiga(); };
   $('#set-theme').onchange = async (e) => {
     applyTheme(e.target.value, +$('#set-hue').value);
-    await api('/api/settings', { method: 'POST', body: { theme: e.target.value } });
+    saveAppearance({ theme: e.target.value });
   };
-  $('#set-hue').oninput = async (e) => {
-    applyTheme($('#set-theme').value, +e.target.value);
+  $('#set-hue').oninput = (e) => {
+    applyAppearance({ theme: $('#set-theme').value, hue: +e.target.value });
     clearTimeout(window.__hue);
-    window.__hue = setTimeout(() => api('/api/settings', { method: 'POST', body: { hue: e.target.value } }), 250);
+    window.__hue = setTimeout(() => saveAppearance({ hue: +e.target.value }), 250);
+  };
+  for (const b of $$('#accent-presets [data-hue]')) {
+    b.onclick = () => {
+      const hue = +b.dataset.hue;
+      applyAppearance({ hue });
+      saveAppearance({ hue });
+    };
+  }
+  for (const b of $$('#set-pattern [data-pattern]')) {
+    b.onclick = () => {
+      applyAppearance({ pattern: b.dataset.pattern });
+      saveAppearance({ pattern: b.dataset.pattern });
+    };
+  }
+  $('#set-mascot').onchange = (e) => {
+    applyAppearance({ mascot: e.target.checked });
+    saveAppearance({ mascot: e.target.checked ? 1 : 0 });
   };
   $('#set-lang').onchange = async (e) => {
     await api('/api/settings', { method: 'POST', body: { lang: e.target.value } });
@@ -910,6 +1359,21 @@ function wire() {
   };
   $('#set-provider').onchange = async (e) => {
     await api('/api/settings', { method: 'POST', body: { default_provider: e.target.value } });
+  };
+  $('#set-subagents-mode').onchange = async (e) => {
+    await api('/api/settings', { method: 'POST', body: { subagents_mode: e.target.value } });
+  };
+  $('#set-subagents-limit').onchange = async (e) => {
+    await api('/api/settings', { method: 'POST', body: { subagents_limit: e.target.value } });
+  };
+  $('#set-subagents-timeout').onchange = async (e) => {
+    await api('/api/settings', { method: 'POST', body: { subagents_timeout: e.target.value } });
+  };
+  $('#set-subagents-write').onchange = async (e) => {
+    await api('/api/settings', { method: 'POST', body: { subagents_write: e.target.checked ? '1' : '0' } });
+  };
+  $('#set-attach-any').onchange = async (e) => {
+    await api('/api/settings', { method: 'POST', body: { attach_allow_any: e.target.checked ? '1' : '0' } });
   };
   $('#giga-save').onclick = async () => {
     const creds = $('#giga-creds').value.trim();
@@ -940,7 +1404,12 @@ async function boot() {
   S.boot = await api('/api/bootstrap');
   S.providers = S.boot.providers;
   S.lang = S.boot.settings.lang || 'ru';
-  applyTheme(S.boot.settings.theme || 'dark', +(S.boot.settings.hue || 152));
+  applyAppearance({
+    theme: S.boot.settings.theme || 'light',
+    hue: +(S.boot.settings.hue || 221),
+    pattern: S.boot.settings.pattern || 'none',
+    mascot: String(S.boot.settings.mascot ?? 1) !== '0',
+  });
   await loadLang(S.lang);
   $('#ver').textContent = 'v' + S.boot.version;
   renderProjects();

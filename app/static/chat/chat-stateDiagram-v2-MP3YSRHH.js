@@ -1,0 +1,1 @@
+import{s as e,b as r,a,S as s}from"./chat-chunk-IMKFNOWR.js";import{_ as i}from"./chat.js";import"./chat-chunk-XXDRQBXY.js";import"./chat-chunk-POPQ4Y6H.js";import"./chat-chunk-F27PBJKO.js";var p={parser:a,get db(){return new s(2)},renderer:r,styles:e,init:i(t=>{t.state||(t.state={}),t.state.arrowMarkerAbsolute=t.arrowMarkerAbsolute},"init")};export{p as diagram};

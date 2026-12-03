@@ -63,5 +63,12 @@
   "ctx_done": "context compressed: older replies replaced with a summary",
   "ctx_summary": "older part compressed into a summary",
   "ctx_click": "click to compress the history",
-  "ctx_nothing": "nothing to compress: this chat is still short"
+  "ctx_nothing": "nothing to compress: this chat is still short",
+  "accent": "accent",
+  "chat_bg": "chat background",
+  "mascot": "show mascot",
+  "bg_none": "none",
+  "bg_diagonal": "diagonal",
+  "bg_dots": "dots",
+  "bg_diamonds": "diamonds"
 }

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="dark">
+<html lang="ru" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -8,6 +8,7 @@
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/logo-128.png">
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/chat/chat.css">
 </head>
 <body>
 <a class="skip" href="#input">к вводу</a>
@@ -40,6 +41,7 @@
         </button>
       </div>
       <div id="chats" class="chats"></div>
+      <div id="agents-rail" class="agents-rail"></div>
     </div>
 
     <nav class="rail-foot">
@@ -75,7 +77,8 @@
     </header>
 
     <section class="view active" id="view-chat">
-      <div id="thread" class="thread">
+      <div id="chat-root" class="chat-root"></div>
+      <div id="thread" class="thread" hidden>
         <div class="empty" id="empty">
           <svg class="empty-mark" viewBox="0 0 64 64" aria-hidden="true">
             <circle cx="32" cy="32" r="6" fill="currentColor" opacity=".9"/>
@@ -87,7 +90,7 @@
           <div class="suggests" id="suggests"></div>
         </div>
       </div>
-      <form class="composer" id="composer">
+      <form class="composer" id="composer" hidden>
         <textarea id="input" rows="1" placeholder="что делаем?" data-i18n-ph="placeholder"></textarea>
         <div class="composer-bar">
           <div class="composer-info">
@@ -180,6 +183,26 @@
             <input type="range" id="set-hue" min="0" max="360" step="1">
             <output id="hue-val"></output>
           </label>
+          <div class="field field-wide">
+            <span data-i18n="accent">акцент</span>
+            <div class="accent-presets" id="accent-presets" role="group" aria-label="пресеты акцента">
+              <button class="acc-dot" data-hue="92" style="--dot:hsl(92 72% 58%)" title="лайм" aria-label="лайм"></button>
+              <button class="acc-dot" data-hue="187" style="--dot:hsl(187 72% 52%)" title="циан" aria-label="циан"></button>
+              <button class="acc-dot" data-hue="38" style="--dot:hsl(38 82% 56%)" title="янтарь" aria-label="янтарь"></button>
+              <button class="acc-dot" data-hue="8" style="--dot:hsl(8 76% 58%)" title="коралл" aria-label="коралл"></button>
+              <button class="acc-dot" data-hue="265" style="--dot:hsl(265 62% 62%)" title="фиолет" aria-label="фиолет"></button>
+            </div>
+          </div>
+          <div class="field field-wide">
+            <span data-i18n="chat_bg">фон чата</span>
+            <div class="pattern-picks" id="set-pattern" role="group" aria-label="фон чата">
+              <button class="pat-pick" data-pattern="none" aria-pressed="true">—<small data-i18n="bg_none">нет</small></button>
+              <button class="pat-pick" data-pattern="diagonal" aria-pressed="false">///<small data-i18n="bg_diagonal">диагональ</small></button>
+              <button class="pat-pick" data-pattern="dots" aria-pressed="false">••<small data-i18n="bg_dots">горошек</small></button>
+              <button class="pat-pick" data-pattern="diamonds" aria-pressed="false">◇<small data-i18n="bg_diamonds">ромбы</small></button>
+            </div>
+          </div>
+          <label class="check field-wide"><input type="checkbox" id="set-mascot"> <span data-i18n="mascot">показывать маскота</span></label>
           <label class="field">
             <span data-i18n="language">язык</span>
             <select id="set-lang" class="select"></select>
@@ -198,6 +221,21 @@
           </label>
         </div>
         <div class="card wide">
+          <h4>субагенты и файлы</h4>
+          <label class="field">
+            <span>режим запуска</span>
+            <select id="set-subagents-mode" class="select">
+              <option value="main">решает main</option>
+              <option value="parallel">параллельно</option>
+              <option value="sequential">последовательно</option>
+            </select>
+          </label>
+          <label class="field"><span>лимит параллели</span><input id="set-subagents-limit" class="input" type="number" min="1" max="8"></label>
+          <label class="field"><span>таймаут, сек</span><input id="set-subagents-timeout" class="input" type="number" min="30" max="900"></label>
+          <label class="toggle"><input type="checkbox" id="set-subagents-write"><span></span>разрешить субагентам запись</label>
+          <label class="toggle"><input type="checkbox" id="set-attach-any"><span></span>прикреплять файлы вне проекта</label>
+        </div>
+        <div class="card wide">
           <h4>GigaChat</h4>
           <p class="hint" data-i18n="giga_hint">Креды хранятся локально в базе и передаются только в gpt2giga на этом компьютере.</p>
           <label class="field"><span>credentials (base64)</span><input id="giga-creds" class="input" type="password" autocomplete="off"></label>
@@ -210,6 +248,10 @@
             <button class="ghost" id="giga-save" data-i18n="save">сохранить</button>
             <button class="ghost" id="giga-boot" data-i18n="start_and_check">запустить и проверить</button>
           </div>
+        </div>
+        <div class="card wide">
+          <h4>интернет</h4>
+          <p class="hint">Поиск: DuckDuckGo Lite — бесплатно, без ключей и аккаунта. Чтение страниц: локальный парсер. GitHub: публичный API. Agent Reach 1.6.1 установлен, но его платные/API-каналы (Exa, Jina, Whisper) приложение не использует.</p>
         </div>
         <div class="card wide">
           <h4 data-i18n="endpoints">эндпоинты</h4>
@@ -234,5 +276,6 @@
 </div>
 
 <script src="/static/app.js"></script>
+<script type="module" src="/static/chat/chat.js"></script>
 </body>
 </html>

@@ -15,6 +15,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import agent  # noqa: E402
+import agents  # noqa: E402
+import attachments  # noqa: E402
 import db  # noqa: E402
 import llm  # noqa: E402
 import memory  # noqa: E402
@@ -45,6 +47,14 @@ def free_port(start: int = 8730) -> int:
 # chat_id -> threading.Event: «стоп» из интерфейса прерывает текущую генерацию
 STOPS = {}
 STOPS_LOCK = threading.Lock()
+# chat_id -> True: один ход на чат. Второй запрос не должен писать в ту же историю.
+RUNS = {}
+RUNS_LOCK = threading.Lock()
+
+
+def running_chats():
+    with RUNS_LOCK:
+        return list(RUNS)
 
 
 class Server(ThreadingHTTPServer):
@@ -147,7 +157,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache")
+        # no-store: правки интерфейса видны сразу, без жёсткой перезагрузки
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
 
@@ -165,16 +176,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({
                     "version": VERSION, "root": str(ROOT),
                     "projects": db.q("SELECT * FROM projects WHERE archived=0 ORDER BY sort, created_at"),
-                    "chats": db.q("SELECT id,project_id,title,provider,model,archived,updated_at FROM chats"
-                                  " WHERE archived=0 ORDER BY updated_at DESC"),
+                    "chats": db.q("SELECT id,project_id,title,provider,model,agent_id,archived,updated_at"
+                                  " FROM chats WHERE archived=0 ORDER BY updated_at DESC"),
                     "providers": [
                         dict(r, models=llm.PRESETS.get(r["name"], {}).get("models", []))
                         for r in db.q("SELECT name,label,base_url,model_default,kind,enabled,"
                                       "CASE WHEN api_key='' THEN 0 ELSE 1 END AS has_key FROM providers ORDER BY sort")
                     ],
-                    "settings": {k: db.setting(k) for k in
-                                 ("agent_name", "lang", "theme", "hue", "default_provider",
-                                  "default_model", "log_mode", "max_steps")},
+                    "settings": {k: db.setting(k, d) for k, d in
+                                 (("agent_name", None), ("lang", "ru"), ("theme", "light"), ("hue", 221),
+                                  ("default_provider", None), ("default_model", None), ("log_mode", None),
+                                  ("max_steps", None), ("subagents_mode", None), ("subagents_limit", None),
+                                  ("subagents_timeout", None), ("subagents_write", None),
+                                  ("attach_allow_any", None), ("pattern", "none"), ("mascot", 1))},
                     "skills": len(skills.all_skills()),
                     "proposals": db.q("SELECT id,chat_id,name,description,status,created_at"
                                       " FROM proposals WHERE status='new' ORDER BY created_at DESC"),
@@ -183,6 +197,7 @@ class Handler(BaseHTTPRequestHandler):
                     "languages": sorted(p.stem for p in (STATIC / "i18n").glob("*.json")),
                     "giga": proc.status(),
                     "giga_creds": bool(db.setting("giga_creds", "")),
+                    "running": running_chats(),
                 })
             if path == "/api/chats":
                 pid = (qs.get("project") or [""])[0]
@@ -191,11 +206,64 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(db.q("SELECT * FROM chats ORDER BY updated_at DESC LIMIT 100"))
             if path.startswith("/api/chats/") and path.endswith("/messages"):
                 cid = path.split("/")[3]
-                return self.send_json(db.q("SELECT id,role,content,reasoning,tools,tin,tout,created_at"
-                                           " FROM messages WHERE chat_id=? AND role!='tool' ORDER BY id", (cid,)))
+                # tool rows are needed by the UI to rebuild one assistant message
+                # with its tool calls/results (they are hidden from the chat list,
+                # not from the message view).
+                return self.send_json(db.q("SELECT id,role,content,reasoning,tools,tin,tout,agent_id,created_at"
+                                           " FROM messages WHERE chat_id=? ORDER BY id", (cid,)))
+            if path.startswith("/api/chats/") and path.endswith("/state"):
+                cid = path.split("/")[3]
+                with RUNS_LOCK:
+                    running = cid in RUNS
+                with STOPS_LOCK:
+                    stopping = bool(STOPS.get(cid) and STOPS[cid].is_set())
+                last = db.one("SELECT id FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 1", (cid,))
+                return self.send_json({"chat_id": cid, "running": running, "stopping": stopping,
+                                       "last_id": (last or {}).get("id", 0),
+                                       "question": agent.pending_question(cid)})
             if path.startswith("/api/chats/") and path.endswith("/context"):
                 cid = path.split("/")[3]
                 return self.send_json(agent.context_stats(cid))
+            if path == "/api/agents":
+                pid = (qs.get("project") or [""])[0]
+                return self.send_json(agents.all_agents(pid) if pid else
+                                      [agents.public(r) for r in db.q("SELECT * FROM agents ORDER BY project_id, is_main DESC, sort")])
+            if path == "/api/agent-proposals":
+                pid = (qs.get("project") or [""])[0]
+                if not pid:
+                    return self.send_json([])
+                return self.send_json(agents.proposals(pid))
+            if path == "/api/attachments":
+                cid = (qs.get("chat") or [""])[0]
+                if not cid:
+                    return self.send_json([])
+                rows = db.q("SELECT * FROM attachments WHERE chat_id=? ORDER BY id", (cid,))
+                return self.send_json([attachments.public(r) for r in rows])
+            if path == "/api/subagent-runs":
+                cid = (qs.get("chat") or [""])[0]
+                if not cid:
+                    return self.send_json([])
+                return self.send_json(db.q("SELECT * FROM subagent_runs WHERE chat_id=? ORDER BY id", (cid,)))
+            if path.startswith("/api/attachment/") and path.endswith("/raw"):
+                aid = path.split("/")[3]
+                row = db.one("SELECT * FROM attachments WHERE id=?", (aid,))
+                if not row:
+                    return self.send_text("not found", 404)
+                p = Path(row["path"])
+                if not p.is_file():
+                    return self.send_text("file missing", 404)
+                if p.stat().st_size > 100 * 1024 * 1024:
+                    return self.send_text("too large", 413)
+                data = p.read_bytes()
+                ctype = row["mime"] or mimetypes.guess_type(str(p))[0] or "application/octet-stream"
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Content-Disposition", 'inline; filename="%s"' % row["name"])
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if path == "/api/skills":
                 return self.send_json(skills.all_skills())
             if path.startswith("/api/skills/") and path.endswith("/file"):
@@ -254,20 +322,113 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path.startswith("/api/chats/") and path.endswith("/stop"):
                 cid = path.split("/")[3]
+                self.body()  # drain body; otherwise it poisons the keep-alive connection
                 with STOPS_LOCK:
                     ev = STOPS.get(cid)
                 if ev is not None:
                     ev.set()
                 db.log("info", "chat.stop", {"chat": cid, "active": ev is not None})
                 return self.send_json({"ok": True, "stopped": ev is not None})
+            if path.startswith("/api/chats/") and path.endswith("/answer"):
+                cid = path.split("/")[3]
+                data = self.body()
+                ok = agent.answer_question(cid, str(data.get("request_id") or ""),
+                                           data.get("answers") or {})
+                return self.send_json({"ok": ok}, 200 if ok else 409)
             if path.startswith("/api/chats/") and path.endswith("/send"):
                 return self.stream_chat(path.split("/")[3])
             if path.startswith("/api/chats/") and path.endswith("/compress"):
                 cid = path.split("/")[3]
+                self.body()
                 stats = agent.compress(cid)
                 db.log("info", "chat.compress", {"chat": cid, "pct": stats.get("pct")})
                 return self.send_json({"ok": True, **stats})
+            if path == "/api/pick-file":
+                self.body()
+                script = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$d=New-Object System.Windows.Forms.OpenFileDialog; "
+                    "$d.Title='Прикрепить файл'; $d.CheckFileExists=$true; "
+                    "if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){[Console]::Out.Write($d.FileName)}"
+                )
+                try:
+                    res = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", script],
+                                         capture_output=True, timeout=240)
+                    picked = res.stdout.decode("utf-8", "replace").strip()
+                except Exception as exc:
+                    return self.send_json({"error": str(exc)}, 500)
+                return self.send_json({"path": picked} if picked else {"cancelled": True})
+            if path == "/api/upload":
+                length = int(self.headers.get("Content-Length") or 0)
+                if length <= 0:
+                    return self.send_json({"error": "пустой файл"}, 400)
+                if length > 100 * 1024 * 1024:
+                    return self.send_json({"error": "файл больше 100 МБ"}, 413)
+                _, qs = self.route()
+                name = Path((qs.get("name") or ["dropped.bin"])[0]).name or "dropped.bin"
+                inbox = db.DATA / "inbox"
+                inbox.mkdir(parents=True, exist_ok=True)
+                target = inbox / db.uid("f_") / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                remaining = length
+                with target.open("wb") as fh:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(1024 * 1024, remaining))
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                        remaining -= len(chunk)
+                do_ocr = (qs.get("ocr") or ["0"])[0] in ("1", "true")
+                pid = (qs.get("project") or [""])[0]
+                cid = (qs.get("chat") or [""])[0]
+                if cid and not pid:
+                    chat = db.one("SELECT project_id FROM chats WHERE id=?", (cid,))
+                    pid = (chat or {}).get("project_id", "")
+                res = attachments.store(pid, cid, str(target), do_ocr)
+                if not res.get("ok"):
+                    target.unlink(missing_ok=True)
+                    return self.send_json(res, 400)
+                return self.send_json(res)
             data = self.body()
+            if path == "/api/attachments":
+                p = str(data.get("path") or "").strip()
+                if not p:
+                    return self.send_json({"error": "path required"}, 400)
+                pid = str(data.get("project_id") or "")
+                cid = str(data.get("chat_id") or "")
+                if cid and not pid:
+                    chat = db.one("SELECT project_id FROM chats WHERE id=?", (cid,))
+                    pid = (chat or {}).get("project_id", "")
+                if db.setting("attach_allow_any", "1") != "1" and pid:
+                    project = db.one("SELECT folder FROM projects WHERE id=?", (pid,)) or {}
+                    base = Path(project.get("folder") or (db.DATA / "projects" / pid)).resolve()
+                    try:
+                        inside = Path(p).resolve() == base or os.path.commonpath(
+                            [str(Path(p).resolve()), str(base)]) == str(base)
+                    except Exception:
+                        inside = False
+                    if not inside:
+                        return self.send_json({"error": "файлы вне проекта запрещены в настройках"}, 403)
+                res = attachments.store(pid, cid, p, bool(data.get("ocr")))
+                return self.send_json(res, 200 if res.get("ok") else 400)
+            if path == "/api/agents":
+                pid = str(data.get("project_id") or "")
+                if not pid:
+                    return self.send_json({"error": "project_id required"}, 400)
+                return self.send_json(agents.create(pid, data))
+            if path == "/api/agent-proposals":
+                pid = str(data.get("project_id") or "")
+                if not pid:
+                    return self.send_json({"error": "project_id required"}, 400)
+                return self.send_json(agents.propose(
+                    pid, str(data.get("chat_id") or ""), str(data.get("action") or "create"),
+                    data.get("payload") or {}, str(data.get("agent_id") or "")))
+            if path.startswith("/api/agent-proposals/") and path.endswith("/accept"):
+                self.body()
+                return self.send_json(agents.accept_proposal(path.split("/")[3]))
+            if path.startswith("/api/agent-proposals/") and path.endswith("/reject"):
+                self.body()
+                return self.send_json(agents.reject_proposal(path.split("/")[3]))
             if path == "/api/projects":
                 pid = db.uid("p_")
                 folder = data.get("folder") or str(db.DATA / "projects" / pid)
@@ -276,24 +437,28 @@ class Handler(BaseHTTPRequestHandler):
                        (pid, data.get("name") or "Проект", folder, 1 if data.get("full_access") else 0,
                         db.now(), int(db.setting("project_seq", "0") or 0)))
                 db.set_setting("project_seq", int(db.setting("project_seq", "0") or 0) + 1)
+                agents.ensure_main(pid)
                 db.log("info", "project.create", {"id": pid, "folder": folder})
                 return self.send_json(db.one("SELECT * FROM projects WHERE id=?", (pid,)))
             if path == "/api/chats":
                 cid = db.uid("c_")
                 provider = data.get("provider") or db.setting("default_provider", "deepseek")
                 model = data.get("model") or ""
-                db.run("INSERT INTO chats(id,project_id,title,provider,model,created_at,updated_at)"
-                       " VALUES(?,?,?,?,?,?,?)",
+                main = agents.main_agent(data["project_id"])
+                db.run("INSERT INTO chats(id,project_id,title,provider,model,agent_id,created_at,updated_at)"
+                       " VALUES(?,?,?,?,?,?,?,?)",
                        (cid, data["project_id"], data.get("title") or "Новый чат", provider, model,
-                        db.now(), db.now()))
+                        data.get("agent_id") or (main or {}).get("id", ""), db.now(), db.now()))
                 return self.send_json(db.one("SELECT * FROM chats WHERE id=?", (cid,)))
             if path == "/api/settings":
                 for key, value in data.items():
                     db.set_setting(key, value)
                 return self.send_json({"ok": True})
             if path == "/api/skills/reindex":
+                self.body()
                 return self.send_json({"count": skills.scan()})
             if path.startswith("/api/proposals/") and path.endswith("/accept"):
+                self.body()
                 pid = path.split("/")[3]
                 row = db.one("SELECT * FROM proposals WHERE id=?", (pid,))
                 if not row:
@@ -303,6 +468,7 @@ class Handler(BaseHTTPRequestHandler):
                 db.log("info", "skill.saved", saved)
                 return self.send_json({"ok": True, **saved})
             if path.startswith("/api/proposals/") and path.endswith("/reject"):
+                self.body()
                 pid = path.split("/")[3]
                 db.run("UPDATE proposals SET status='rejected' WHERE id=?", (pid,))
                 return self.send_json({"ok": True})
@@ -333,8 +499,10 @@ class Handler(BaseHTTPRequestHandler):
                 proc.write_env(values)
                 return self.send_json(proc.start())
             if path == "/api/gigachat/stop":
+                self.body()
                 return self.send_json(proc.stop())
             if path == "/api/open-data":
+                self.body()
                 target = str(db.DATA)
                 if os.name == "nt":
                     subprocess.Popen(["explorer", target])
@@ -342,6 +510,7 @@ class Handler(BaseHTTPRequestHandler):
                     subprocess.Popen(["xdg-open", target])
                 return self.send_json({"ok": True, "path": target})
             if path == "/api/shutdown":
+                self.body()
                 def _bye():
                     # os._exit обходит finally в main(): прокси иначе остаётся
                     # висеть на 8090 после перезапуска стика
@@ -372,10 +541,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(db.one("SELECT * FROM projects WHERE id=?", (pid,)))
             if path.startswith("/api/chats/"):
                 cid = path.split("/")[3]
-                for key in ("title", "model", "provider", "archived"):
+                for key in ("title", "model", "provider", "agent_id", "archived"):
                     if key in data:
                         db.run(f"UPDATE chats SET {key}=? WHERE id=?", (data[key], cid))
                 return self.send_json(db.one("SELECT * FROM chats WHERE id=?", (cid,)))
+            if path.startswith("/api/agent-proposals/"):
+                prop = agents.edit_proposal(path.split("/")[3], data.get("payload") or data)
+                return self.send_json(prop or {"error": "черновик не найден"}, 200 if prop else 404)
+            if path.startswith("/api/agents/"):
+                aid = path.split("/")[3]
+                updated = agents.update(aid, data)
+                return self.send_json(updated or {"error": "агент не найден"}, 200 if updated else 404)
             if path.startswith("/api/providers/"):
                 name = path.split("/")[3]
                 for key in ("base_url", "model_default", "extra", "label"):
@@ -402,7 +578,11 @@ class Handler(BaseHTTPRequestHandler):
                     db.run("DELETE FROM fts_msg WHERE chat_id=?", (cid,))
                     db.run("DELETE FROM proposals WHERE chat_id=?", (cid,))
                 db.run("DELETE FROM messages WHERE chat_id IN (SELECT id FROM chats WHERE project_id=?)", (pid,))
+                db.run("DELETE FROM attachments WHERE project_id=?", (pid,))
+                db.run("DELETE FROM subagent_runs WHERE chat_id IN (SELECT id FROM chats WHERE project_id=?)", (pid,))
                 db.run("DELETE FROM chats WHERE project_id=?", (pid,))
+                db.run("DELETE FROM agent_proposals WHERE project_id=?", (pid,))
+                db.run("DELETE FROM agents WHERE project_id=?", (pid,))
                 db.run("DELETE FROM memories WHERE project_id=?", (pid,))
                 db.run("DELETE FROM projects WHERE id=?", (pid,))
                 db.log("info", "project.deleted", {"project": pid, "chats": len(chat_ids)})
@@ -410,7 +590,17 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/chats/"):
                 cid = path.split("/")[3]
                 db.run("DELETE FROM messages WHERE chat_id=?", (cid,))
+                db.run("DELETE FROM attachments WHERE chat_id=?", (cid,))
+                db.run("DELETE FROM subagent_runs WHERE chat_id=?", (cid,))
                 db.run("DELETE FROM chats WHERE id=?", (cid,))
+                return self.send_json({"ok": True})
+            if path.startswith("/api/attachments/"):
+                db.run("DELETE FROM attachments WHERE id=?", (path.split("/")[3],))
+                return self.send_json({"ok": True})
+            if path.startswith("/api/agents/"):
+                return self.send_json(agents.remove(path.split("/")[3]))
+            if path.startswith("/api/agent-proposals/"):
+                db.run("DELETE FROM agent_proposals WHERE id=?", (path.split("/")[3],))
                 return self.send_json({"ok": True})
             if path.startswith("/api/memory/"):
                 memory.forget(path.split("/")[3])
@@ -455,44 +645,68 @@ class Handler(BaseHTTPRequestHandler):
     def stream_chat(self, chat_id: str):
         data = self.body()
         text = (data.get("text") or "").strip()
-        if not text:
+        attachment_ids = data.get("attachment_ids") or []
+        if not text and not attachment_ids:
             return self.send_json({"error": "пустое сообщение"}, 400)
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache, no-transform")
-        self.send_header("Connection", "close")
-        self.send_header("X-Accel-Buffering", "no")
-        self.end_headers()
-
-        def emit(kind: str, payload):
-            try:
-                self.wfile.write(f"event: {kind}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8"))
-                self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
-                raise SystemExit
-
+        # one generation per chat: a second tab / refreshed page must not
+        # interleave its messages into the same history
+        with RUNS_LOCK:
+            if chat_id in RUNS:
+                db.log("warn", "chat.already_running", {}, chat_id=chat_id)
+                return self.send_json({"error": "generation already running",
+                                       "running": True}, 409)
+            RUNS[chat_id] = True
         stop = threading.Event()
         with STOPS_LOCK:
             STOPS[chat_id] = stop
         try:
-            if self.ensure_gigachat(chat_id, emit):
-                agent.run(chat_id, text, emit, should_stop=stop.is_set)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("Connection", "close")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+
+            emit_lock = threading.Lock()
+
+            def emit(kind: str, payload):
                 try:
-                    emit("context", agent.context_stats(chat_id))
-                except Exception:
-                    pass
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-        except Exception as exc:
-            db.log("error", "sse.error", {"error": repr(exc), "tb": traceback.format_exc()[-1500:]},
-                   chat_id=chat_id)
+                    body = f"event: {kind}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
+                    # subagent threads may emit simultaneously; one write per event
+                    with emit_lock:
+                        self.wfile.write(body)
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    # клиент закрыл вкладку — просим агент остановиться как можно
+                    # скорее, иначе он допишет историю без читателя
+                    stop.set()
+                    raise SystemExit
+
             try:
-                emit("error", {"message": f"{type(exc).__name__}: {exc}"})
-            except (BrokenPipeError, ConnectionResetError, SystemExit):
-                pass
+                if self.ensure_gigachat(chat_id, emit):
+                    agent.run(chat_id, text, emit, should_stop=stop.is_set,
+                              attachment_ids=attachment_ids)
+                    try:
+                        emit("context", agent.context_stats(chat_id))
+                    except Exception:
+                        pass
+            except SystemExit:
+                raise
+            except (BrokenPipeError, ConnectionResetError):
+                stop.set()
+            except Exception as exc:
+                db.log("error", "sse.error", {"error": repr(exc), "tb": traceback.format_exc()[-1500:]},
+                       chat_id=chat_id)
+                try:
+                    emit("error", {"message": f"{type(exc).__name__}: {exc}"})
+                except (BrokenPipeError, ConnectionResetError, SystemExit):
+                    pass
         finally:
+            stop.set()
             with STOPS_LOCK:
                 STOPS.pop(chat_id, None)
+            with RUNS_LOCK:
+                RUNS.pop(chat_id, None)
             self.close_connection = True
 
 
@@ -577,8 +791,8 @@ def main():
         return
     if not db.setting("lang"):
         db.set_setting("lang", "ru")
-        db.set_setting("theme", "dark")
-        db.set_setting("hue", "152")
+        db.set_setting("theme", "light")
+        db.set_setting("hue", "221")
         db.set_setting("default_provider", "deepseek")
         db.set_setting("log_mode", "compact")
         db.set_setting("agent_name", "Стик")
