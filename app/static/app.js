@@ -55,7 +55,7 @@ function md(src) {
   s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, src) => {
     const url = /^https?:\/\//i.test(src) ? src : '/api/file?path=' + encodeURIComponent(src);
     const label = esc(alt || src).replace(/"/g, '&quot;');
-    return `<a class="img-link" href="${url}" target="_blank" rel="noreferrer"><img class="msg-img" src="${url}" alt="${label}" loading="lazy"></a>`;
+    return `<a class="img-link" href="${url}" target="_blank" rel="noreferrer"><img class="msg-img" src="${url}" alt="${label}" loading="eager" decoding="async"></a>`;
   });
   s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
   s = s.replace(/^#{1,4} (.+)$/gm, '<h3>$1</h3>');
@@ -127,6 +127,56 @@ async function openChat(id) {
   localStorage.setItem('stick.chat', id);
   S.messages = await api(`/api/chats/${id}/messages`);
   renderChats(); updateTopbar(); renderThread(); openView('chat');
+  refreshContext();
+}
+
+/* ---------- контекст: сколько занято и сжатие ---------- */
+function fmtTok(n) {
+  if (!n) return '0';
+  if (n >= 100000) return Math.round(n / 1000) + 'k';
+  if (n >= 1000) return (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k';
+  return String(n);
+}
+
+function renderContext(st) {
+  const el = $('#ctx');
+  if (!el) return;
+  if (!st || !st.limit) { el.hidden = true; return; }
+  el.hidden = false;
+  el.classList.toggle('warn', st.pct >= 70 && st.pct < 90);
+  el.classList.toggle('danger', st.pct >= 90);
+  el.classList.toggle('working', !!st.working);
+  el.textContent = st.working
+    ? t('ctx_working', 'сжимаю контекст…')
+    : `${st.pct}% · ${fmtTok(st.used)}/${fmtTok(st.limit)}`;
+  el.title = st.working ? t('ctx_working', 'сжимаю контекст…')
+    : `${t('context', 'контекст')}: ${st.used} / ${st.limit} ${t('tokens', 'токенов')}`
+      + ` · ${st.messages} ${t('messages_short', 'сообщ.')}`
+      + (st.summary_chars ? `\n${t('ctx_summary', 'старая часть сжата в конспект')}: ${st.summary_chars} ${t('chars', 'симв.')}` : '')
+      + `\n${t('ctx_click', 'нажми, чтобы сжать историю')}`;
+}
+
+async function refreshContext() {
+  const el = $('#ctx');
+  if (!S.chat) { if (el) el.hidden = true; return; }
+  try { renderContext(await api(`/api/chats/${S.chat.id}/context`)); }
+  catch (err) { if (el) el.hidden = true; }
+}
+
+async function compressContext() {
+  if (!S.chat || S.busy) return;
+  const el = $('#ctx');
+  if (el) { el.classList.add('working'); el.textContent = t('ctx_working', 'сжимаю контекст…'); }
+  try {
+    const res = await api(`/api/chats/${S.chat.id}/compress`, { method: 'POST', body: {} });
+    renderContext(res);
+    $('#composer-hint').textContent = res.noop
+      ? t('ctx_nothing', 'сжимать нечего: в этом чате ещё мало сообщений')
+      : t('ctx_done', 'контекст сжат: старые реплики заменены конспектом');
+  } catch (err) {
+    $('#composer-hint').textContent = String(err.message || err).slice(0, 160);
+    refreshContext();
+  }
 }
 
 function updateTopbar() {
@@ -426,6 +476,9 @@ async function send() {
             span.textContent = `${payload.usage.prompt_tokens || 0}→${payload.usage.completion_tokens || 0} · ${payload.ms || 0}ms`;
             meta.appendChild(span);
           }
+          refreshContext();
+        } else if (ev === 'context') {
+          renderContext(payload);
         } else if (ev === 'stopped') {
           buffer = buffer || (payload.text || '');
           body.innerHTML = (reasonEl ? reasonEl.outerHTML : '') + md(buffer) + '<p class="hint">⏹ остановлено</p>';
@@ -804,6 +857,8 @@ function wire() {
   };
   $('#input').oninput = (e) => autosize(e.target);
   setBusy(false);   // кнопка не должна остаться «мёртвой» после аварийного хода прошлой сессии
+  const ctxBtn = $('#ctx');
+  if (ctxBtn) ctxBtn.onclick = () => compressContext();
   $('#input').onkeydown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   };

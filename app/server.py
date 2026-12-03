@@ -193,6 +193,9 @@ class Handler(BaseHTTPRequestHandler):
                 cid = path.split("/")[3]
                 return self.send_json(db.q("SELECT id,role,content,reasoning,tools,tin,tout,created_at"
                                            " FROM messages WHERE chat_id=? AND role!='tool' ORDER BY id", (cid,)))
+            if path.startswith("/api/chats/") and path.endswith("/context"):
+                cid = path.split("/")[3]
+                return self.send_json(agent.context_stats(cid))
             if path == "/api/skills":
                 return self.send_json(skills.all_skills())
             if path.startswith("/api/skills/") and path.endswith("/file"):
@@ -259,6 +262,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True, "stopped": ev is not None})
             if path.startswith("/api/chats/") and path.endswith("/send"):
                 return self.stream_chat(path.split("/")[3])
+            if path.startswith("/api/chats/") and path.endswith("/compress"):
+                cid = path.split("/")[3]
+                stats = agent.compress(cid)
+                db.log("info", "chat.compress", {"chat": cid, "pct": stats.get("pct")})
+                return self.send_json({"ok": True, **stats})
             data = self.body()
             if path == "/api/projects":
                 pid = db.uid("p_")
@@ -469,6 +477,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.ensure_gigachat(chat_id, emit):
                 agent.run(chat_id, text, emit, should_stop=stop.is_set)
+                try:
+                    emit("context", agent.context_stats(chat_id))
+                except Exception:
+                    pass
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as exc:

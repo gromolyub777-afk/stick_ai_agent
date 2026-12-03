@@ -38,6 +38,24 @@ PRESETS = {
                               "meta-llama/llama-4-maverick", "qwen/qwen-max"]},
 }
 
+# Сколько токенов влезает в контекст модели (по документации провайдеров).
+# Нужно, чтобы показать «занято N из M» и вовремя сжать историю.
+CONTEXT = {
+    "deepseek-chat": 65536, "deepseek-reasoner": 65536,
+    "GigaChat-2": 32768, "GigaChat-2-Pro": 65536, "GigaChat-2-Max": 131072,
+    "GigaChat-3-Lightning": 32768, "GigaChat-3-Pro": 131072, "GigaChat-3-Ultra": 131072,
+    "gpt-4o": 128000, "gpt-4o-mini": 128000, "gpt-4.1": 1047576, "gpt-4.1-mini": 1047576,
+    "gpt-4.1-nano": 1047576, "o3": 200000, "o3-mini": 200000, "o4-mini": 200000,
+    "qwen-max": 131072, "qwen-plus": 131072, "qwen-turbo": 1000000,
+    "qwen-long": 1000000, "qwen-flash": 1000000,
+}
+CONTEXT_DEFAULT = 65536
+
+
+def context_limit(model: str) -> int:
+    """Лимит контекста модели; для незнакомых id — 64k (безопасно для всех)."""
+    return CONTEXT.get(model or "", CONTEXT_DEFAULT)
+
 def _ssl_context() -> ssl.SSLContext:
     """Доверять бандлу из комплекта (runtime/cacert.pem), иначе — хранилищу Windows.
 

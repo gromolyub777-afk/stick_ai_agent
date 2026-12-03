@@ -90,9 +90,9 @@ def build_system(project: dict, model: str) -> str:
     return _PLACE.sub(lambda m: str(values.get(m.group(1), m.group(0))), SYSTEM)
 
 
-def history(chat_id: str):
-    rows = db.q("SELECT role, content, tools FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT ?",
-                (chat_id, HISTORY))
+def history(chat_id: str, upto: int = 0):
+    rows = db.q("SELECT role, content, tools FROM messages WHERE chat_id=? AND id>? ORDER BY id DESC LIMIT ?",
+                (chat_id, upto, HISTORY))
     out = []
     for row in reversed(rows):
         if row["role"] == "tool":
@@ -132,6 +132,117 @@ def history(chat_id: str):
                     continue
         i += 1
     return out
+
+
+def tokens(text: str) -> int:
+    """Грубая оценка токенов: латиница ≈ 4 символа, кириллица ≈ 2.2 на токен.
+
+    Точное число знает только провайдер (приходит в usage), но для «занято N из M»
+    и решения «пора сжимать» этой оценки хватает.
+    """
+    text = text or ""
+    cyr = sum(1 for ch in text if "\u0400" <= ch <= "\u04ff")
+    return int((len(text) - cyr) / 4 + cyr / 2.2) + 1
+
+
+def count_tokens(messages) -> int:
+    total = 0
+    for m in messages:
+        total += tokens(m.get("content") or "") + 4
+        if m.get("tool_calls"):
+            total += tokens(json.dumps(m["tool_calls"], ensure_ascii=False))
+    return total
+
+
+def compose(chat_id: str, project: dict, model: str):
+    """Системный промпт + изложение старой части чата + последние сообщения."""
+    chat = db.one("SELECT summary, summary_upto FROM chats WHERE id=?", (chat_id,)) or {}
+    out = [{"role": "system", "content": build_system(project, model)}]
+    summary = (chat.get("summary") or "").strip()
+    if summary:
+        out.append({"role": "system",
+                    "content": "Краткое изложение предыдущей части этого чата (факты, решения, файлы):\n"
+                               + summary})
+    out += history(chat_id, int(chat.get("summary_upto") or 0))
+    return out
+
+
+def context_stats(chat_id: str) -> dict:
+    """Сколько контекста занято прямо сейчас — для индикатора в интерфейсе."""
+    chat = db.one("SELECT * FROM chats WHERE id=?", (chat_id,))
+    if not chat:
+        return {}
+    project = db.one("SELECT * FROM projects WHERE id=?", (chat["project_id"],)) or {
+        "id": "", "name": "", "folder": "", "full_access": 0}
+    model = str(chat["model"] or db.setting("default_model", ""))
+    used = count_tokens(compose(chat_id, project, model))
+    limit = llm.context_limit(model)
+    total = db.one("SELECT COUNT(*) AS n FROM messages WHERE chat_id=?", (chat_id,)) or {}
+    return {"used": used, "limit": limit,
+            "pct": round(used * 100.0 / limit, 1) if limit else 0.0,
+            "messages": total.get("n", 0),
+            "model": model, "summary_chars": len((chat.get("summary") or "").strip()),
+            "summary_at": chat.get("summary_at") or "", "working": False}
+
+
+COMPRESS_AT = 0.8     # доля контекста, после которой сжимаем историю сами
+COMPRESS_KEEP = 6     # сколько последних сообщений оставляем нетронутыми
+
+
+def compress(chat_id: str, emit=None) -> dict:
+    """Сжимает старую часть диалога в конспект, чтобы контекст не переполнился.
+
+    Сами сообщения не удаляем: они остаются в базе (поиск, история в интерфейсе),
+    из промпта уходят — вместо них идёт изложение (chats.summary) плюс последние
+    реплики. Конспект можно сжать повторно: старый конспект идёт в тот же запрос.
+    """
+    chat = db.one("SELECT * FROM chats WHERE id=?", (chat_id,))
+    if not chat:
+        return {}
+    project = db.one("SELECT * FROM projects WHERE id=?", (chat["project_id"],)) or {
+        "id": "", "name": "", "folder": "", "full_access": 0}
+    model = str(chat["model"] or db.setting("default_model", ""))
+    provider_name = str(chat["provider"] or db.setting("default_provider", "deepseek"))
+    upto = int(chat.get("summary_upto") or 0)
+    rows = db.q("SELECT id, role, content FROM messages WHERE chat_id=? AND id>? ORDER BY id",
+                (chat_id, upto))
+    if len(rows) <= COMPRESS_KEEP + 1:
+        return {**context_stats(chat_id), "noop": True}
+    old, cut = rows[:-COMPRESS_KEEP], rows[-COMPRESS_KEEP - 1]["id"]
+
+    lines = []
+    prev = (chat.get("summary") or "").strip()
+    if prev:
+        lines.append("Уже сжато ранее:\n" + prev)
+    for row in old:
+        text = (row["content"] or "").strip()
+        if not text:
+            continue
+        if row["role"] == "tool":
+            text = "[инструмент] " + text[:400]
+        lines.append(f"{row['role']}: {text[:1500]}")
+    transcript = "\n".join(lines)[-24000:]
+    if not transcript.strip():
+        return context_stats(chat_id)
+
+    if emit:
+        emit("context", {**context_stats(chat_id), "working": True})
+    provider = llm.get_provider(provider_name)
+    res = llm.chat(provider, model, [
+        {"role": "system",
+         "content": "Ты сжимаешь историю диалога. Верни конспект на языке диалога: решения, "
+                    "факты, числа, имена файлов и папок, договорённости, открытые задачи. "
+                    "Без вступлений и без воды, 10–20 пунктов, до 1200 слов."},
+        {"role": "user", "content": transcript},
+    ], chat_id=chat_id, timeout=180)
+    summary = (res.get("text") or "").strip()
+    if not summary:
+        return {**context_stats(chat_id), "noop": True}
+    db.run("UPDATE chats SET summary=?, summary_upto=?, summary_at=? WHERE id=?",
+           (summary, cut, db.now(), chat_id))
+    db.log("info", "agent.compressed",
+           {"rows": len(old), "chars": len(summary), "upto": cut}, chat_id=chat_id)
+    return context_stats(chat_id)
 
 
 def _save(chat_id: str, role: str, content: str, reasoning: str = "", calls=None,
@@ -227,7 +338,17 @@ def run(chat_id: str, user_text: str, emit, should_stop=None) -> None:
     db.log("info", "agent.start", {"chars": len(user_text), "model": model},
            chat_id=chat_id, provider=provider["name"])
 
-    messages = [{"role": "system", "content": build_system(project, model)}] + history(chat_id)
+    messages = compose(chat_id, project, model)
+    # контекст подходит к пределу — сжимаем старую часть до обращения к модели
+    try:
+        stats = context_stats(chat_id)
+        if stats["pct"] >= COMPRESS_AT * 100:
+            emit("context", {**stats, "working": True})
+            compress(chat_id)
+            messages = compose(chat_id, project, model)
+            emit("context", context_stats(chat_id))
+    except Exception as exc:
+        db.log("warn", "agent.compress_failed", {"error": str(exc)[:300]}, chat_id=chat_id)
     schemas = tools._tool_defs(project)
     tool_calls_total = 0
     seen = {}

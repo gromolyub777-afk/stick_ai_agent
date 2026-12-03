@@ -72,6 +72,13 @@ def init() -> None:
     DATA.mkdir(parents=True, exist_ok=True)
     with _lock, connect() as con:
         con.executescript(SCHEMA)
+        cols = {row[1] for row in con.execute("PRAGMA table_info(chats)")}
+        if "summary" not in cols:
+            con.execute("ALTER TABLE chats ADD COLUMN summary TEXT DEFAULT ''")
+        if "summary_upto" not in cols:
+            con.execute("ALTER TABLE chats ADD COLUMN summary_upto INTEGER DEFAULT 0")
+        if "summary_at" not in cols:
+            con.execute("ALTER TABLE chats ADD COLUMN summary_at TEXT DEFAULT ''")
         # snapshot the db on start; keep the last 3
         con.execute("PRAGMA journal_mode=WAL")
         if con.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 0:

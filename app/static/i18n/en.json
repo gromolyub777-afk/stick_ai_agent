@@ -54,5 +54,14 @@
   "repeat_hint": "a similar task already happened",
   "skill": "skill",
   "no_log": "log is empty",
-  "send": "send"
+  "send": "send",
+  "context": "context",
+  "tokens": "tokens",
+  "messages_short": "msgs",
+  "chars": "chars",
+  "ctx_working": "compressing context…",
+  "ctx_done": "context compressed: older replies replaced with a summary",
+  "ctx_summary": "older part compressed into a summary",
+  "ctx_click": "click to compress the history",
+  "ctx_nothing": "nothing to compress: this chat is still short"
 }
