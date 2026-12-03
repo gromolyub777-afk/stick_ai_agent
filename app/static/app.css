@@ -217,6 +217,12 @@ button{cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:tran
 .send:hover{background:var(--accent-hi)}
 .send:disabled{opacity:.3;cursor:default}
 .send svg{width:14px;height:14px;stroke-width:1.8}
+.send .i-stop{display:none}
+.send.stop{background:#d97a6e;color:#fff}
+.send.stop:hover{background:#e58f83}
+.send.stop .i-send{display:none}
+.send.stop .i-stop{display:block}
+.send.stopping{opacity:.55;cursor:progress}
 
 /* lists */
 .panel-list{overflow-y:auto;padding:0 20px 24px;display:flex;flex-direction:column;overscroll-behavior:contain;min-height:0}

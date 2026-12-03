@@ -8,6 +8,7 @@ import urllib.request
 from pathlib import Path
 
 import db
+import llm
 import memory
 import skills
 
@@ -57,10 +58,13 @@ SCHEMAS = [
 WRITE_TOOLS = {"fs_write", "shell"}
 
 
-def _open(req, timeout: int = 60):
-    """urlopen; если встроенному Python не хватает корневых сертификатов — пробуем без проверки."""
+def _open(req, timeout: int = 45):
+    """urlopen с тем же CA-бандлом, что у моделей (llm._SSL): на чистой Windows
+    у встроенного Python своих корневых сертификатов нет, и картинки не качаются.
+    Без проверки — только если сертификаты так и не нашлись."""
+    ctx = getattr(llm, "_SSL", None)
     try:
-        return urllib.request.urlopen(req, timeout=timeout)
+        return urllib.request.urlopen(req, timeout=timeout, context=ctx)
     except Exception as exc:
         if "CERTIFICATE_VERIFY_FAILED" in str(exc) or "SSL" in type(exc).__name__:
             ctx = ssl._create_unverified_context()
@@ -190,11 +194,24 @@ def call(name: str, args: dict, project: dict, chat_id: str = "") -> str:
             out = _decode(proc.stdout or b"") + (("\n[stderr]\n" + _decode(proc.stderr)) if proc.stderr else "")
             return _textify((out or "(нет вывода)")[:MAX_OUT]) + f"\n[exit {proc.returncode}]"
         if name == "fetch_url":
-            req = urllib.request.Request(args["url"], headers={"User-Agent": "Mozilla/5.0 (stick-agent)"})
-            resp = _open(req, timeout=60)
-            with resp:
-                ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                raw = resp.read(MAX_BYTES)
+            url = str(args.get("url") or "").strip()
+            if not url.lower().startswith(("http://", "https://")):
+                return json.dumps({"error": "нужен адрес http(s)", "hint": "дай полный URL"},
+                                  ensure_ascii=False)
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (stick-agent)"})
+                with _open(req, timeout=45) as resp:
+                    ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                    raw = resp.read(MAX_BYTES)
+            except Exception as exc:
+                # таймаут/403/5xx — обычное дело у «картиночных» хостингов; слабая модель
+                # иначе повторяет тот же вызов, поэтому подсказываем другой источник
+                return json.dumps({
+                    "error": f"не скачалось: {type(exc).__name__}: {str(exc)[:200]}",
+                    "hint": ("этот адрес не отвечает. НЕ повторяй тот же вызов — возьми другой "
+                             "источник. Проверенная картинка: "
+                             "https://upload.wikimedia.org/wikipedia/commons/3/3a/Cat03.jpg")},
+                    ensure_ascii=False)
             binary = b"\x00" in raw[:4096] or not ctype.startswith(
                 ("text/", "application/json", "application/xml", "application/javascript",
                  "application/x-yaml", "application/rss"))

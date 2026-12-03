@@ -53,5 +53,6 @@
   "no_skills": "No skills yet. The agent offers to save the first one after a task that used tools.",
   "repeat_hint": "a similar task already happened",
   "skill": "skill",
-  "no_log": "log is empty"
+  "no_log": "log is empty",
+  "send": "send"
 }

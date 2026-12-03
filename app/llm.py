@@ -142,8 +142,9 @@ def chat(provider, model, messages, tools=None, on_delta=None, temperature=None,
 
 
 def stream(provider, model, messages, tools=None, on_delta=None, temperature=None,
-           chat_id="", timeout=300):
-    """SSE streaming. on_delta(kind, text) is called with 'text' / 'reasoning'."""
+           chat_id="", timeout=300, should_stop=None):
+    """SSE streaming. on_delta(kind, text) is called with 'text' / 'reasoning'.
+    should_stop() — «стоп» из интерфейса: прерываем чтение на ближайшем чанке."""
     if not model:
         raise RuntimeError("модель не выбрана")
     body = _payload(provider, model, messages, tools, True, temperature)
@@ -151,9 +152,13 @@ def stream(provider, model, messages, tools=None, on_delta=None, temperature=Non
     text_parts, reason_parts = [], []
     calls = {}
     usage = {}
+    stopped = False
     try:
         resp = _request(provider, body, timeout)
         for raw in resp:
+            if should_stop and should_stop():
+                stopped = True
+                break
             line = raw.decode("utf-8", "replace").strip()
             if not line or line.startswith(":"):
                 continue
@@ -199,11 +204,13 @@ def stream(provider, model, messages, tools=None, on_delta=None, temperature=Non
         db.log("error", "llm.error", {"error": str(exc)[:400]}, chat_id=chat_id, provider=provider["name"])
         raise
     ms = int((time.time() - t0) * 1000)
-    db.log("info", "llm.stream_done", {"ms": ms, "chars": sum(len(p) for p in text_parts),
-                                       "usage": usage, "tool_calls": len(calls)},
+    db.log("info", "llm.stream_stopped" if stopped else "llm.stream_done",
+           {"ms": ms, "chars": sum(len(p) for p in text_parts),
+            "usage": usage, "tool_calls": len(calls)},
            chat_id=chat_id, provider=provider["name"])
     return {"text": "".join(text_parts), "reasoning": "".join(reason_parts),
-            "tool_calls": [calls[k] for k in sorted(calls)], "usage": usage, "ms": ms}
+            "tool_calls": [calls[k] for k in sorted(calls)], "usage": usage, "ms": ms,
+            "stopped": stopped}
 
 
 def list_models(provider):

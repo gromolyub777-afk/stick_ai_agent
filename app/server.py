@@ -42,6 +42,11 @@ def free_port(start: int = 8730) -> int:
     return start
 
 
+# chat_id -> threading.Event: «стоп» из интерфейса прерывает текущую генерацию
+STOPS = {}
+STOPS_LOCK = threading.Lock()
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -244,6 +249,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path, _ = self.route()
         try:
+            if path.startswith("/api/chats/") and path.endswith("/stop"):
+                cid = path.split("/")[3]
+                with STOPS_LOCK:
+                    ev = STOPS.get(cid)
+                if ev is not None:
+                    ev.set()
+                db.log("info", "chat.stop", {"chat": cid, "active": ev is not None})
+                return self.send_json({"ok": True, "stopped": ev is not None})
             if path.startswith("/api/chats/") and path.endswith("/send"):
                 return self.stream_chat(path.split("/")[3])
             data = self.body()
@@ -450,9 +463,12 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 raise SystemExit
 
+        stop = threading.Event()
+        with STOPS_LOCK:
+            STOPS[chat_id] = stop
         try:
             if self.ensure_gigachat(chat_id, emit):
-                agent.run(chat_id, text, emit)
+                agent.run(chat_id, text, emit, should_stop=stop.is_set)
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as exc:
@@ -463,6 +479,8 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError, SystemExit):
                 pass
         finally:
+            with STOPS_LOCK:
+                STOPS.pop(chat_id, None)
             self.close_connection = True
 
 

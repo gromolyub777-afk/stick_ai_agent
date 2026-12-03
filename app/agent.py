@@ -48,12 +48,15 @@ SYSTEM = """Ты — {agent_name}, локальный ИИ-агент, живу�
 - Отвечай плотно, без воды и комплиментов. Код и команды — в блоках.
 
 КАРТИНКИ В ЧАТЕ
-- Ты умеешь показывать картинки прямо в ответе. Если файл-картинка (png/jpg/jpeg/gif/webp/bmp)
-  лежит в папке проекта, вставь в ответ markdown: ![короткое описание](имя_файла.jpg)
-  (путь — относительно папки проекта). Интерфейс отрендерит её в сообщении.
-- Скачал картинку (curl) — сразу покажи её так, не рассказывай, что «не можешь».
+- Показать картинку — одна строка markdown: ![короткое описание](имя_файла.jpg),
+  путь относительно папки проекта. Интерфейс отрендерит её в сообщении.
+- Скачал картинку — сразу покажи её так, не рассказывай, что «не можешь».
 - Качать файл — только в файл: `fetch_url {"url": "...", "save": "имя.jpg"}` или
   `curl -L -o имя.jpg URL`. Никогда не печатай бинарные данные в чат.
+- Не скачалось (таймаут, 403, 5xx) — виноват источник, а не ты: возьми ДРУГОЙ адрес,
+  не повторяй тот же вызов. Проверенная картинка:
+  https://upload.wikimedia.org/wikipedia/commons/3/3a/Cat03.jpg
+- Файл уже лежит в папке проекта — не ищи его в интернете заново, сразу вставляй ![..](имя).
 
 ГРАНИЦЫ ЗНАНИЙ
 - Ты — самостоятельная программа, живущая на флешке. Внешних агентских платформ и их
@@ -149,7 +152,55 @@ def _title(chat_id: str, text: str) -> None:
         db.run("UPDATE chats SET title=? WHERE id=?", (title, chat_id))
 
 
-def run(chat_id: str, user_text: str, emit) -> None:
+IMG_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif")
+
+
+def _saved_images(messages) -> list:
+    """Какие картинки инструменты реально сохранили в папку проекта в этом ходе."""
+    names = []
+    for m in messages:
+        if m.get("role") != "tool":
+            continue
+        try:
+            data = json.loads(m.get("content") or "")
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        name = str(data.get("saved") or "").strip()
+        if name and name.lower().endswith(IMG_EXT) and name not in names:
+            names.append(name)
+    return names
+
+
+def _ensure_images(text: str, messages, emit=None) -> str:
+    """Слабые модели (GigaChat-Lightning и подобные) скачивают картинку и забывают
+    вставить `![](файл)` — в чате пусто, хотя файл рядом. Дописываем ссылки сами
+    и досылаем их в поток, чтобы сообщение сразу показало картинку."""
+    text = text or ""
+    missing = [n for n in _saved_images(messages) if f"]({n})" not in text]
+    if not missing:
+        return text
+    extra = "\n\n" + "\n".join(f"![картинка]({n})" for n in missing)
+    if emit:
+        emit("delta", {"kind": "text", "text": extra})
+    return text.rstrip() + extra
+
+
+def _stopped(chat_id: str, text: str, emit) -> None:
+    """Пользователь нажал «стоп»: сохраняем то, что успело прийти, и закрываем ход."""
+    text = (text or "").strip()
+    note = (text + "\n\n⏹ остановлено") if text else "⏹ остановлено"
+    _save(chat_id, "assistant", note)
+    db.log("info", "agent.stopped", {"chars": len(text)})
+    try:
+        emit("stopped", {"text": text})
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+
+
+def run(chat_id: str, user_text: str, emit, should_stop=None) -> None:
+    stop = should_stop or (lambda: False)
     chat = db.one("SELECT * FROM chats WHERE id=?", (chat_id,))
     if not chat:
         emit("error", {"message": "чат не найден"})
@@ -180,16 +231,31 @@ def run(chat_id: str, user_text: str, emit) -> None:
     schemas = tools._tool_defs(project)
     tool_calls_total = 0
     seen = {}
+    repeat_blocks = 0
+    capped = False
 
     for step in range(MAX_STEPS):
+        if stop():
+            _stopped(chat_id, "", emit)
+            return
         emit("step", {"n": step + 1})
+        partial = []
+
+        def _on_delta(kind, piece, _parts=partial):
+            if kind == "text":
+                _parts.append(piece)
+            emit("delta", {"kind": kind, "text": piece})
+
         try:
             resp = llm.stream(provider, model, messages, schemas,
-                              on_delta=lambda kind, piece: emit("delta", {"kind": kind, "text": piece}),
-                              chat_id=chat_id)
+                              on_delta=_on_delta,
+                              chat_id=chat_id, should_stop=stop)
         except Exception as exc:
             emit("error", {"message": str(exc)})
             _save(chat_id, "assistant", f"⚠ {exc}")
+            return
+        if resp.get("stopped"):
+            _stopped(chat_id, "".join(partial), emit)
             return
         calls = resp["tool_calls"]
         usage = resp.get("usage") or {}
@@ -197,7 +263,11 @@ def run(chat_id: str, user_text: str, emit) -> None:
             messages.append({"role": "assistant", "content": resp["text"] or None, "tool_calls": calls})
             _save(chat_id, "assistant", resp["text"], resp["reasoning"], calls,
                   usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0))
+            hard_stuck = False
             for call in calls:
+                if stop():
+                    _stopped(chat_id, "".join(partial), emit)
+                    return
                 name = call["function"]["name"]
                 raw = call["function"]["arguments"] or "{}"
                 try:
@@ -215,9 +285,14 @@ def run(chat_id: str, user_text: str, emit) -> None:
                 db.log("info", "tool.call", {"name": name, "args": raw[:800]}, chat_id=chat_id)
                 key = (name, raw.strip())
                 if key in seen:
-                    result = ("[этот вызов уже был в этом ходе — результат не изменится, "
-                              "не повторяй его]\n" + seen[key])
+                    repeat_blocks += 1
+                    result = ("[СТОП: этот вызов уже был в этом ходе, результат не изменится. "
+                              "Не повторяй его — возьми другой источник или другой инструмент, "
+                              "а если дело сделано, дай финальный текст.]\n" + seen[key][:1500])
+                    if repeat_blocks >= 3:
+                        hard_stuck = True
                 else:
+                    repeat_blocks = 0
                     result = tools.call(name, args, project, chat_id)
                     seen[key] = result
                 _save(chat_id, "tool", result, None,
@@ -228,20 +303,27 @@ def run(chat_id: str, user_text: str, emit) -> None:
                 messages.append({"role": "tool", "tool_call_id": call.get("id") or name,
                                  "name": name, "content": result})
             db.run("UPDATE chats SET tool_calls=tool_calls+? WHERE id=?", (len(calls), chat_id))
+            if hard_stuck:
+                capped = True
+                break
             continue
-        _save(chat_id, "assistant", resp["text"], resp["reasoning"], None,
+        text = _ensure_images(resp["text"], messages, emit)
+        _save(chat_id, "assistant", text, resp["reasoning"], None,
               usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0))
         emit("done", {"ms": resp.get("ms", 0), "usage": usage, "steps": step + 1})
         break
     else:
+        capped = True
+    if capped:
         # шаги кончились, а текстового ответа так и не было — просим короткий итог
         try:
             tail = messages + [{"role": "user",
                                 "content": "Подведи итог текстом, 2–4 строки: что сделал и что получилось."}]
             final = llm.stream(provider, model, tail, [],
                                on_delta=lambda kind, piece: emit("delta", {"kind": kind, "text": piece}),
-                               chat_id=chat_id)
+                               chat_id=chat_id, should_stop=stop)
             text = (final.get("text") or "").strip() or "Готово: инструменты отработали, подробности в логе выше."
+            text = _ensure_images(text, messages, emit)
             _save(chat_id, "assistant", text, final.get("reasoning"), None,
                   (final.get("usage") or {}).get("prompt_tokens", 0),
                   (final.get("usage") or {}).get("completion_tokens", 0))

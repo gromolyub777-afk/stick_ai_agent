@@ -296,6 +296,32 @@ function buildEmpty() {
 }
 
 /* ---------- streaming ---------- */
+function setBusy(on) {
+  S.busy = on;
+  S.stopping = false;
+  const btn = $('#send');
+  if (!btn) return;
+  // кнопка никогда не остаётся «мёртвой»: во время генерации она превращается в «стоп»
+  btn.disabled = false;
+  btn.classList.toggle('stop', on);
+  if (!on) btn.classList.remove('stopping');
+  btn.title = on ? t('stop', 'остановить генерацию') : t('send', 'отправить');
+  btn.setAttribute('aria-label', btn.title);
+  const dot = $('#live-dot');
+  if (dot) dot.classList.toggle('on', on);
+}
+
+async function stopGeneration() {
+  if (!S.busy || S.stopping) return;
+  S.stopping = true;
+  const btn = $('#send');
+  if (btn) btn.classList.add('stopping');
+  try {
+    if (S.chat) await api(`/api/chats/${S.chat.id}/stop`, { method: 'POST', body: {} });
+  } catch (err) { /* ход мог уже закончиться сам */ }
+  try { S.ctrl?.abort(); } catch (err) {}
+}
+
 async function send() {
   const input = $('#input');
   const text = input.value.trim();
@@ -308,7 +334,7 @@ async function send() {
     renderChats();
   }
   S.busy = true;
-  $('#send').disabled = true;
+  setBusy(true);
   input.value = '';
   autosize(input);
   $('#empty')?.remove();
@@ -329,10 +355,20 @@ async function send() {
   const schedule = () => { if (!frame) frame = requestAnimationFrame(paint); };
   const toolBox = document.createElement('div');
 
+  let ctrl = null, watchdog = 0, lastEvent = Date.now();
   try {
+    ctrl = new AbortController();
+    S.ctrl = ctrl;
+    // сервер замолчал надолго (модель повисла) — снимаем блокировку, чтобы кнопка не залипла
+    watchdog = setInterval(() => {
+      if (Date.now() - lastEvent > 180000) {
+        lastEvent = Date.now();
+        ctrl.abort();
+      }
+    }, 15000);
     const res = await fetch(`/api/chats/${S.chat.id}/send`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text }), signal: ctrl.signal,
     });
     if (!res.ok) throw new Error((await res.text()).slice(0, 300));
     const reader = res.body.getReader();
@@ -341,6 +377,7 @@ async function send() {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      lastEvent = Date.now();
       buf += dec.decode(value, { stream: true });
       let idx;
       while ((idx = buf.indexOf('\n\n')) >= 0) {
@@ -389,6 +426,12 @@ async function send() {
             span.textContent = `${payload.usage.prompt_tokens || 0}→${payload.usage.completion_tokens || 0} · ${payload.ms || 0}ms`;
             meta.appendChild(span);
           }
+        } else if (ev === 'stopped') {
+          buffer = buffer || (payload.text || '');
+          body.innerHTML = (reasonEl ? reasonEl.outerHTML : '') + md(buffer) + '<p class="hint">⏹ остановлено</p>';
+          if (S.messages[S.messages.length - 1]?.role !== 'assistant') {
+            S.messages.push({ role: 'assistant', content: buffer });
+          }
         } else if (ev === 'error') {
           body.innerHTML = `<p style="color:#d97a6e">${esc(payload.message || 'ошибка')}</p>`;
         } else if (ev === 'repeat_hint') {
@@ -403,10 +446,18 @@ async function send() {
     const row = S.boot.chats.find((c) => c.id === S.chat.id);
     if (row) $('#title').textContent = row.title;
   } catch (err) {
-    body.innerHTML = `<p style="color:#d97a6e">${esc(String(err.message || err))}</p>`;
+    if (S.stopping || err.name === 'AbortError') {
+      body.innerHTML = (reasonEl ? reasonEl.outerHTML : '') + md(buffer) + '<p class="hint">⏹ остановлено</p>';
+      if (buffer && S.messages[S.messages.length - 1]?.role !== 'assistant') {
+        S.messages.push({ role: 'assistant', content: buffer });
+      }
+    } else {
+      body.innerHTML = `<p style="color:#d97a6e">${esc(String(err.message || err))}</p>`;
+    }
   } finally {
-    S.busy = false;
-    $('#send').disabled = false;
+    clearInterval(watchdog);
+    S.ctrl = null;
+    setBusy(false);
     input.focus();
     if (reasonEl) reasonEl.open = false;
   }
@@ -746,8 +797,13 @@ function autosize(el) {
 
 /* ---------- wiring ---------- */
 function wire() {
-  $('#composer').onsubmit = (e) => { e.preventDefault(); send(); };
+  $('#composer').onsubmit = (e) => {
+    e.preventDefault();
+    if (S.busy) { stopGeneration(); return; }
+    send();
+  };
   $('#input').oninput = (e) => autosize(e.target);
+  setBusy(false);   // кнопка не должна остаться «мёртвой» после аварийного хода прошлой сессии
   $('#input').onkeydown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   };
