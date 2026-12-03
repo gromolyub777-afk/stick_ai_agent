@@ -1,4 +1,5 @@
 @echo off
+chcp 65001>nul
 rem стик · portable agent shell. Everything stays on this drive.
 setlocal
 cd /d "%~dp0"

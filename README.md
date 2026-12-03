@@ -31,7 +31,7 @@
    ```
    GET_RUNTIME.cmd
    ```
-   Или вручную: положи embeddable Python в `runtime\python\`, а Chrome for Testing в `runtime\chromium\chrome-win64\`.
+   Или вручную: положи embeddable Python в `runtime\python\`, Chrome for Testing в `runtime\chromium\chrome-win64\`, а CA-бандл (https://curl.se/ca/cacert.pem) — в `runtime\cacert.pem`.
 
 2. **Запусти:**
    ```
@@ -40,6 +40,8 @@
    Сервер сам выберет свободный порт (8730+), откроет окно в портативном Chromium и создаст пустую базу `data\brain.db`.
 
 3. **Добавь ключ провайдера** в настройках приложения. Ключи хранятся только локально, в `data\` — в репозиторий они не попадают и не попадут.
+
+> **Перенос на другой компьютер.** Папку можно целиком скопировать на любую Windows-машину, на флешку и на другую букву диска: все пути считаются от расположения `app/`, а HTTPS-запросы доверяют встроенному `runtime\cacert.pem` (встраиваемый Python на Windows не использует системное хранилище сертификатов). Если бандла нет, `llm.py` соберёт корневые сертификаты из хранилища Windows сам.
 
 ## Структура
 
@@ -53,7 +55,7 @@ app/               # сервер и агент (чистая стандартн
   memory.py        # память (FTS5)
   db.py, proc.py   # база, запуск gpt2giga
   static/          # ванильный фронт (HTML/CSS/JS + шрифты)
-runtime/           # НЕ публикуется: Python, Chromium, gpt2giga (ставится GET_RUNTIME.cmd)
+runtime/           # НЕ публикуется: Python, Chromium, gpt2giga, cacert.pem (ставится GET_RUNTIME.cmd)
 data/              # НЕ публикуется: база, ключи, скиллы, профиль браузера
 START.cmd          # точка входа
 GET_RUNTIME.cmd    # скачивание портативного рантайма

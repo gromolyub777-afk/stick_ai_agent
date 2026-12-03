@@ -2,10 +2,12 @@
 GigaChat is reached through the bundled gpt2giga proxy, so it is just another base_url.
 """
 import json
+import os
 import ssl
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import db
 
@@ -36,7 +38,38 @@ PRESETS = {
                               "meta-llama/llama-4-maverick", "qwen/qwen-max"]},
 }
 
-_SSL = ssl.create_default_context()
+def _ssl_context() -> ssl.SSLContext:
+    """Доверять бандлу из комплекта (runtime/cacert.pem), иначе — хранилищу Windows.
+
+    Встраиваемый Python на Windows не подхватывает системные корневые сертификаты,
+    поэтому без явного cafile любой HTTPS-запрос падает с CERTIFICATE_VERIFY_FAILED —
+    на другой машине «стик» выглядит нерабочим, хотя сервер отвечает.
+    """
+    here = Path(__file__).resolve().parent
+    for path in (here.parent / "runtime" / "cacert.pem", here / "cacert.pem"):
+        if path.is_file():
+            try:
+                ctx = ssl.create_default_context(cafile=str(path))
+                # тот же бандл — дочерним процессам (прокси gpt2giga) и любым библиотекам
+                os.environ.setdefault("SSL_CERT_FILE", str(path))
+                return ctx
+            except Exception:
+                break
+    ctx = ssl.create_default_context()
+    try:  # резерв: собрать корневые сертификаты из хранилища Windows
+        pem = []
+        for store in ("ROOT", "CA"):
+            for cert, encoding, trust in ssl.enum_certificates(store):
+                if encoding == "x509_asn":
+                    pem.append(ssl.DER_cert_to_PEM_cert(cert))
+        if pem:
+            ctx.load_verify_locations(cadata="".join(pem))
+    except Exception:
+        pass
+    return ctx
+
+
+_SSL = _ssl_context()
 
 
 def seed_presets() -> None:
