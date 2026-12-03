@@ -113,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
             if origin not in allowed:
                 self.send_json({"error": "forbidden origin"}, 403)
                 return False
-        if self.command in ("POST", "PATCH", "PUT"):
+        if self.command in ("POST", "PATCH", "PUT") and not self.path.startswith("/api/upload"):
             ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
             if ctype not in ("application/json", "multipart/form-data"):
                 self.send_json({"error": "нужен application/json"}, 415)
