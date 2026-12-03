@@ -1,5 +1,7 @@
 """gpt2giga supervisor: runs the bundled proxy on the stick, keeps its log local."""
 import os
+import re
+import signal
 import socket
 import subprocess
 import sys
@@ -12,6 +14,40 @@ ROOT = db.ROOT
 GIGA_DIR = ROOT / "runtime" / "gpt2giga"
 LOG = db.DATA / "logs" / "gpt2giga.log"
 PROC = None
+_PY_CACHE: str | None = None
+
+
+def _spawn_kwargs() -> dict:
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    return {}
+
+
+def proxy_python() -> str:
+    """Интерпретатор, в котором есть gpt2giga.
+
+    Приложение может быть запущено из venv (start_windows.bat / start_linux.sh),
+    а прокси живёт в портативном runtime — поэтому проверяем оба и берём тот,
+    где модуль реально импортируется. Иначе GigaChat молча не поднимался бы.
+    """
+    global _PY_CACHE
+    if _PY_CACHE:
+        return _PY_CACHE
+    candidates = [sys.executable]
+    embedded = ROOT / "runtime" / "python" / ("python.exe" if os.name == "nt" else "bin/python3")
+    if embedded.exists():
+        candidates.insert(0, str(embedded))
+    for exe in candidates:
+        try:
+            probe = subprocess.run([exe, "-c", "import gpt2giga"], capture_output=True,
+                                   timeout=25, **_spawn_kwargs())
+            if probe.returncode == 0:
+                _PY_CACHE = exe
+                return exe
+        except Exception:
+            continue
+    _PY_CACHE = sys.executable
+    return _PY_CACHE
 
 
 def port_open(port: int = 8090, host: str = "127.0.0.1") -> bool:
@@ -26,26 +62,51 @@ def _port_pid(port: int = 8090) -> int:
     Нужен, когда прокси остался от прошлого запуска стика: своего subprocess-хэндла
     на него уже нет (PROC is None), и stop() раньше просто ничего не делал.
     """
-    try:
-        out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True).stdout
-    except Exception:
+    if os.name == "nt":
+        try:
+            out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True,
+                                 timeout=15).stdout
+        except Exception:
+            return 0
+        text = out.decode("cp866", "replace") if isinstance(out, bytes) else str(out)
+        for line in text.splitlines():
+            parts = line.split()
+            if len(parts) >= 5 and parts[0].upper() == "TCP" and parts[3].upper() == "LISTENING":
+                if parts[1].endswith(f":{port}"):
+                    try:
+                        return int(parts[4])
+                    except ValueError:
+                        continue
         return 0
-    text = out.decode("cp866", "replace") if isinstance(out, bytes) else str(out)
-    for line in text.splitlines():
-        parts = line.split()
-        if len(parts) >= 5 and parts[0].upper() == "TCP" and parts[3].upper() == "LISTENING":
-            if parts[1].endswith(f":{port}"):
-                try:
-                    return int(parts[4])
-                except ValueError:
-                    continue
+    # POSIX: ss умеет показать pid без прав root для своих процессов; lsof — запасной путь
+    for cmd in (["ss", "-tlnpH", f"sport = :{port}"], ["lsof", "-ti", f"tcp:{port}", "-sTCP:LISTEN"]):
+        try:
+            out = subprocess.run(cmd, capture_output=True, timeout=15).stdout
+        except Exception:
+            continue
+        text = out.decode("utf-8", "replace") if isinstance(out, bytes) else str(out)
+        for line in text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            if cmd[0] == "lsof":
+                if line.isdigit():
+                    return int(line)
+                continue
+            match = re.search(r"pid=(\d+)", line)
+            if match:
+                return int(match.group(1))
     return 0
 
 
 def _is_proxy_pid(pid: int) -> bool:
     """Наш ли это gpt2giga — чтобы не убить чужой сервер на том же порту."""
     if os.name != "nt":
-        return True
+        try:
+            cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(bytes([0]), b" ")
+            return b"gpt2giga" in cmdline
+        except Exception:
+            return False
     try:
         out = subprocess.run(
             ["powershell", "-NoProfile", "-Command",
@@ -90,7 +151,7 @@ def status() -> dict:
     return {"running": running or port_open(), "port": port_open(),
             "pid": proc.pid if proc is not None and running else 0,
             "port_owner": 0 if running else _port_pid(),
-            "python": sys.executable,
+            "python": proxy_python(),
             "has_env": env_file().exists(), "log": str(LOG)}
 
 
@@ -124,7 +185,7 @@ def ensure_started(wait: int = 60) -> dict:
     if port_open():
         return {"ok": True, "note": "прокси уже слушает 8090", **status()}
     if not credentials():
-        return {"ok": False, "error": "нет GIGACHAT_CREDENTIALS в runtime\\gpt2giga\\.env"}
+        return {"ok": False, "error": "нет GIGACHAT_CREDENTIALS в runtime/gpt2giga/.env"}
     return start(wait=wait)
 
 
@@ -152,16 +213,18 @@ def start(wait: int = 40) -> dict:
                 if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
                     value = value[1:-1]
                 env[key.strip()] = value
-    flags = 0
-    if os.name == "nt":
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    spawn = _spawn_kwargs()
+    if os.name != "nt":
+        # своя сессия → stop() гасит всю группу (uvicorn-воркеры) одним killpg
+        spawn["start_new_session"] = True
     log_handle = open(LOG, "a", encoding="utf-8", errors="replace")
     log_handle.write(f"\n=== start {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n")
     log_handle.flush()
-    PROC = subprocess.Popen([sys.executable, "-c", "import gpt2giga; gpt2giga.run()"],
+    exe = proxy_python()
+    PROC = subprocess.Popen([exe, "-c", "import gpt2giga; gpt2giga.run()"],
                             cwd=str(GIGA_DIR), env=env, stdout=log_handle,
-                            stderr=subprocess.STDOUT, creationflags=flags)
-    db.log("info", "gpt2giga.start", {"pid": PROC.pid})
+                            stderr=subprocess.STDOUT, **spawn)
+    db.log("info", "gpt2giga.start", {"pid": PROC.pid, "python": exe})
     deadline = time.time() + wait
     while time.time() < deadline:
         if port_open():
@@ -200,8 +263,28 @@ def stop() -> dict:
         if os.name == "nt":
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        elif proc is not None:
-            proc.terminate()
+        else:
+            # uvicorn плодит воркеров — гасим всю группу, иначе порт остаётся занят
+            try:
+                if proc is not None:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                else:
+                    os.kill(pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+            deadline = time.time() + 8
+            while time.time() < deadline:
+                if not _pid_alive(pid) and (proc is None or proc.poll() is not None):
+                    break
+                time.sleep(0.25)
+            else:
+                try:
+                    if proc is not None:
+                        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    else:
+                        os.kill(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
         if proc is not None:
             try:
                 proc.wait(8)
@@ -209,6 +292,16 @@ def stop() -> dict:
                 proc.kill()
         db.log("info", "gpt2giga.stop", {"pid": pid, "orphan": not owned})
     return {"ok": True, **status()}
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
+    except Exception:
+        return False
 
 
 def tail_log(lines: int = 200) -> str:

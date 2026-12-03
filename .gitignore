@@ -21,3 +21,6 @@ __pycache__/
 
 # зависимости сборки React-чата
 web/node_modules/
+
+# виртуальное окружение для start_windows.bat / start_linux.sh
+/venv/

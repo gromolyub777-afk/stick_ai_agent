@@ -1,0 +1,20 @@
+# Зависимости стика.
+#
+# Ядро (сервер, чат, скиллы, память, SQLite FTS5) работает на стандартной
+# библиотеке Python 3.10+ — этим пакетам нужен только сам интерпретатор.
+# Ниже — необязательные, но полезные дополнения.
+
+# Локальный прокси GigaChat (gpt2giga) ставится отдельно — только если
+# пользуешься GigaChat. Он тянет fastapi/uvicorn/openai (~60 пакетов),
+# поэтому не входит в базовую установку:
+#   pip install "gpt2giga>=0.3.3a1"
+#   runtime/gpt2giga/.env  →  GIGACHAT_CREDENTIALS=...
+
+# Вложения: картинки (Pillow) и PDF (PyMuPDF). Без них чат работает,
+# просто не читает содержимое таких файлов.
+Pillow>=10.0
+PyMuPDF>=1.24
+
+# OCR картинок и сканов — это системная программа, не pip:
+#   Windows: положить tesseract.exe в runtime/tesseract/
+#   Linux:   sudo apt install tesseract-ocr tesseract-ocr-rus

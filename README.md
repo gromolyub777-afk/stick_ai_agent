@@ -30,25 +30,45 @@
 
 ## Быстрый старт
 
-1. **Скачай рантайм** (Python 3.12 embeddable + Chromium 158 for Testing):
-   ```
-   GET_RUNTIME.cmd
-   ```
-   Или вручную: положи embeddable Python в `runtime\python\`, Chrome for Testing в `runtime\chromium\chrome-win64\`, а CA-бандл (https://curl.se/ca/cacert.pem) — в `runtime\cacert.pem`.
+Приложение одно на обе системы — различаются только файлы запуска. Нужен Python 3.10+; при первом запуске рядом создаётся `venv/` и ставятся зависимости из `requirements.txt`.
 
-2. **Запусти:**
-   ```
-   START.cmd
-   ```
-   Сервер сам выберет свободный порт (8730+), откроет окно в портативном Chromium и создаст пустую базу `data\brain.db`.
+**Windows**
 
-3. **Добавь ключ провайдера** в настройках приложения. Ключи хранятся только локально, в `data\` — в репозиторий они не попадают и не попадут.
+```
+start_windows.bat
+```
 
-> **Перенос на другой компьютер.** Папку можно целиком скопировать на любую Windows-машину, на флешку и на другую букву диска: все пути считаются от расположения `app/`, а HTTPS-запросы доверяют встроенному `runtime\cacert.pem` (встраиваемый Python на Windows не использует системное хранилище сертификатов). Если бандла нет, `llm.py` соберёт корневые сертификаты из хранилища Windows сам.
+Если портативный рантайм уже лежит в `runtime\python\`, venv создаётся на его основе (иначе берётся Python из PATH). Для флешки без установки Python удобнее старый путь:
+
+```
+GET_RUNTIME.cmd
+START.cmd
+```
+
+**Linux**
+
+```
+chmod +x start_linux.sh
+./start_linux.sh
+```
+
+`start_linux.sh` сам создаёт `venv` через `python3 -m venv`, ставит пакеты и запускает `main.py`. Ему нужен пакет `python3-venv` (`sudo apt install python3 python3-venv`), а для окна — любой Chromium/Chrome из PATH (портативный `runtime/chromium/chrome-linux/chrome` тоже подхватывается).
+
+Сервер сам выберет свободный порт (8730+), откроет окно браузера и создаст пустую базу `data/brain.db`.
+
+> **GigaChat — только при желании.** Прокси `gpt2giga` тянет ~60 пакетов, поэтому в базовые зависимости не входит: `pip install "gpt2giga>=0.3.3a1"` в тот же venv, затем `runtime/gpt2giga/.env` с `GIGACHAT_CREDENTIALS=...`. Остальные провайдеры (DeepSeek, OpenAI, Qwen, OpenRouter) работают без него.
+
+**Добавь ключ провайдера** в настройках приложения. Ключи хранятся только локально, в `data/` — в репозиторий они не попадают и не попадут.
+
+> **Перенос на другой компьютер.** Папку можно целиком скопировать на другую машину, флешку и другую букву диска: все пути считаются от расположения `app/` через `pathlib`, файлы читаются и пишутся в UTF-8. Встроенный `runtime/cacert.pem` используется, только если лежит рядом; иначе TLS опирается на системные сертификаты.
 
 ## Структура
 
 ```
+main.py            # единая точка входа (UTF-8 в консоли, sys.path)
+start_windows.bat  # запуск на Windows: venv → pip → main.py
+start_linux.sh     # запуск на Linux:  venv → pip → main.py
+requirements.txt   # необязательные зависимости (Pillow, PyMuPDF)
 app/               # сервер и агент (чистая стандартная библиотека Python)
   server.py        # HTTP + запуск Chromium
   agent.py         # цикл агента, системный промпт
@@ -58,9 +78,10 @@ app/               # сервер и агент (чистая стандартн
   memory.py        # память (FTS5)
   db.py, proc.py   # база, запуск gpt2giga
   static/          # ванильный фронт (HTML/CSS/JS + шрифты)
-runtime/           # НЕ публикуется: Python, Chromium, gpt2giga, cacert.pem (ставится GET_RUNTIME.cmd)
+runtime/           # НЕ публикуется: Python, Chromium, gpt2giga, cacert.pem
 data/              # НЕ публикуется: база, ключи, скиллы, профиль браузера
-START.cmd          # точка входа
+venv/              # НЕ публикуется: создаётся файлом запуска
+START.cmd          # точка входа для портативной сборки (Windows)
 GET_RUNTIME.cmd    # скачивание портативного рантайма
 ```
 

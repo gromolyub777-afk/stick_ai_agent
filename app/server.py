@@ -27,6 +27,7 @@ import tools  # noqa: E402
 ROOT = db.ROOT
 STATIC = ROOT / "app" / "static"
 VERSION = "0.1.0"
+IS_WIN = os.name == "nt"
 
 
 def json_bytes(obj) -> bytes:
@@ -756,15 +757,42 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
 
+def _chrome_binary() -> Path | None:
+    """Портативный Chromium (Windows/Linux), иначе системный браузер."""
+    if IS_WIN:
+        for rel in (("runtime", "chromium", "chrome-win64", "chrome.exe"),
+                    ("runtime", "chromium", "chrome.exe")):
+            path = ROOT.joinpath(*rel)
+            if path.exists():
+                return path
+        return None
+    for rel in (("runtime", "chromium", "chrome-linux", "chrome"),
+                ("runtime", "chromium", "chrome")):
+        path = ROOT.joinpath(*rel)
+        if path.exists() and os.access(path, os.X_OK):
+            return path
+    import shutil
+    for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable"):
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    return None
+
+
+def _popen_flags() -> dict:
+    """На Windows окно браузера/консоль не должно всплывать; на POSIX флага нет."""
+    if not IS_WIN:
+        return {}
+    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+
+
 def open_window(port: int) -> None:
     url = f"http://127.0.0.1:{port}/"
-    chrome = ROOT / "runtime" / "chromium" / "chrome-win64" / "chrome.exe"
-    if not chrome.exists():
-        chrome = ROOT / "runtime" / "chromium" / "chrome.exe"
-    if chrome.exists():
+    chrome = _chrome_binary()
+    if chrome is not None:
         profile = db.DATA / "browser-profile"
         profile.mkdir(parents=True, exist_ok=True)
-        # chrome.exe — лаунчер: он сам выходит через ~0.5с, окно живёт в дочернем
+        # chrome — лаунчер: он сам выходит через ~0.5с, окно живёт в дочернем
         # процессе. Поэтому здесь не проверяем код возврата и не перезапускаем.
         args = [str(chrome), f"--app={url}", f"--user-data-dir={profile}",
                 "--no-first-run", "--no-default-browser-check",
@@ -773,9 +801,8 @@ def open_window(port: int) -> None:
                 "--allow-file-access-from-files", "--disk-cache-size=52428800",
                 "--disable-infobars", "--test-type"]
         try:
-            subprocess.Popen(args, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                             close_fds=True)
-            db.log("info", "browser.launch", {"app": url})
+            subprocess.Popen(args, close_fds=True, **_popen_flags())
+            db.log("info", "browser.launch", {"app": url, "binary": str(chrome)})
             return
         except Exception as exc:
             db.log("warn", "browser.launch_failed", {"error": str(exc)})
@@ -784,9 +811,17 @@ def open_window(port: int) -> None:
 
 
 def _pid_alive(pid: int) -> bool:
+    if not IS_WIN:
+        try:
+            os.kill(pid, 0)
+            return True
+        except (ProcessLookupError, PermissionError):
+            return False
+        except Exception:
+            return False
     try:
         out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True,
-                             timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                             timeout=5, **_popen_flags())
         return str(pid).encode() in (out.stdout or b"")
     except Exception:
         return False
@@ -813,12 +848,14 @@ def live_instance() -> int | None:
 
 def stick_window_open(port: int) -> bool:
     """Есть ли уже живое окно стика на этом порту (чтобы не плодить окна)."""
+    if not IS_WIN:
+        return False
     try:
         ps = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
               "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | "
               "Select-Object -ExpandProperty CommandLine")
         out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True,
-                             timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                             timeout=15, **_popen_flags())
         return f"--app=http://127.0.0.1:{port}/" in (out.stdout or b"").decode("utf-8", "replace")
     except Exception:
         return False
@@ -850,10 +887,10 @@ def main():
     except Exception:
         pass
     db.log("info", "server.start", {"port": port, "pid": os.getpid()})
-    print(f"\n  СТИК · локальный агент")
-    print(f"  http://127.0.0.1:{port}/")
-    print(f"  данные: {db.DATA}")
-    print("  Ctrl+C — остановить\n")
+    print(f"\n  СТИК · локальный агент", flush=True)
+    print(f"  http://127.0.0.1:{port}/", flush=True)
+    print(f"  данные: {db.DATA}", flush=True)
+    print("  Ctrl+C — остановить\n", flush=True)
     if os.environ.get("STICK_NO_BROWSER") != "1":
         threading.Timer(0.8, lambda: open_window(port)).start()
     try:
