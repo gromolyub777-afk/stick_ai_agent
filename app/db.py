@@ -43,7 +43,33 @@ CREATE TABLE IF NOT EXISTS memories(
 CREATE TABLE IF NOT EXISTS logs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, level TEXT, chat_id TEXT,
   provider TEXT, event TEXT, payload TEXT);
+CREATE TABLE IF NOT EXISTS agents(
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL,
+  emoji TEXT DEFAULT '🤖', system_prompt TEXT DEFAULT '',
+  provider TEXT DEFAULT '', model TEXT DEFAULT '', temperature REAL DEFAULT 0.4,
+  tools TEXT DEFAULT '[]', full_access INTEGER DEFAULT 0,
+  can_delegate INTEGER DEFAULT 0, can_be_delegated INTEGER DEFAULT 1,
+  is_main INTEGER DEFAULT 0, is_builtin INTEGER DEFAULT 0, sort INTEGER DEFAULT 0,
+  created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS attachments(
+  id TEXT PRIMARY KEY, project_id TEXT DEFAULT '', chat_id TEXT DEFAULT '',
+  message_id INTEGER DEFAULT 0, path TEXT NOT NULL, name TEXT DEFAULT '',
+  mime TEXT DEFAULT '', size INTEGER DEFAULT 0, kind TEXT DEFAULT 'file',
+  ocr INTEGER DEFAULT 0, text TEXT DEFAULT '', status TEXT DEFAULT 'ready',
+  error TEXT DEFAULT '', created_at TEXT);
+CREATE TABLE IF NOT EXISTS agent_proposals(
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, chat_id TEXT DEFAULT '',
+  agent_id TEXT DEFAULT '', action TEXT DEFAULT 'create', payload TEXT DEFAULT '{}',
+  status TEXT DEFAULT 'new', created_at TEXT);
+CREATE TABLE IF NOT EXISTS subagent_runs(
+  id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, message_id INTEGER DEFAULT 0,
+  agent_id TEXT DEFAULT '', name TEXT DEFAULT '', model TEXT DEFAULT '',
+  task TEXT DEFAULT '', result TEXT DEFAULT '', status TEXT DEFAULT 'running',
+  usage TEXT DEFAULT '{}', created_at TEXT, finished_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_msg_chat ON messages(chat_id, id);
+CREATE INDEX IF NOT EXISTS idx_agent_project ON agents(project_id, is_main DESC, sort);
+CREATE INDEX IF NOT EXISTS idx_attach_chat ON attachments(chat_id, id);
+CREATE INDEX IF NOT EXISTS idx_subrun_chat ON subagent_runs(chat_id, id);
 CREATE INDEX IF NOT EXISTS idx_logs_ts ON logs(id DESC);
 CREATE VIRTUAL TABLE IF NOT EXISTS fts_msg USING fts5(content, chat_id UNINDEXED, tokenize='unicode61');
 CREATE VIRTUAL TABLE IF NOT EXISTS fts_skill USING fts5(name, description, body, tags, id UNINDEXED);
@@ -79,6 +105,37 @@ def init() -> None:
             con.execute("ALTER TABLE chats ADD COLUMN summary_upto INTEGER DEFAULT 0")
         if "summary_at" not in cols:
             con.execute("ALTER TABLE chats ADD COLUMN summary_at TEXT DEFAULT ''")
+        if "agent_id" not in cols:
+            con.execute("ALTER TABLE chats ADD COLUMN agent_id TEXT DEFAULT ''")
+        if "reasoning" not in cols:
+            con.execute("ALTER TABLE chats ADD COLUMN reasoning INTEGER DEFAULT 0")
+        mcols = {row[1] for row in con.execute("PRAGMA table_info(messages)")}
+        if "context" not in mcols:
+            con.execute("ALTER TABLE messages ADD COLUMN context TEXT DEFAULT ''")
+        if "agent_id" not in mcols:
+            con.execute("ALTER TABLE messages ADD COLUMN agent_id TEXT DEFAULT ''")
+        # every project gets its built-in main agent "стик"; old chats move to it
+        for proj in con.execute("SELECT id FROM projects").fetchall():
+            pid = proj[0]
+            main = con.execute("SELECT id FROM agents WHERE project_id=? AND is_main=1",
+                               (pid,)).fetchone()
+            if not main:
+                aid = "a_stik_" + pid[2:]
+                con.execute(
+                    "INSERT INTO agents(id,project_id,name,emoji,system_prompt,provider,model,"
+                    "temperature,tools,full_access,can_delegate,can_be_delegated,is_main,is_builtin,"
+                    "sort,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (aid, pid, "стик", "✦", "", "", "", 0.4, '["*"]', 1, 1, 0, 1, 1, 0,
+                     now(), now()))
+                main = (aid,)
+            con.execute("UPDATE chats SET agent_id=? WHERE project_id=? AND (agent_id IS NULL OR agent_id='')",
+                        (main[0], pid))
+        defaults = {
+            "subagents_mode": "main", "subagents_limit": "4", "subagents_timeout": "180",
+            "subagents_write": "0", "attach_allow_any": "1",
+        }
+        for key, val in defaults.items():
+            con.execute("INSERT OR IGNORE INTO meta(key,value) VALUES(?,?)", (key, val))
         # snapshot the db on start; keep the last 3
         con.execute("PRAGMA journal_mode=WAL")
         if con.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 0:

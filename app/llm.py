@@ -7,6 +7,7 @@ import ssl
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 import db
@@ -107,7 +108,7 @@ def get_provider(name: str):
     return row
 
 
-def _payload(provider, model, messages, tools, stream, temperature):
+def _payload(provider, model, messages, tools, stream, temperature, reasoning=None):
     body = {"model": model, "messages": messages, "stream": stream}
     if tools:
         body["tools"] = tools
@@ -115,6 +116,14 @@ def _payload(provider, model, messages, tools, stream, temperature):
     if temperature is not None:
         body["temperature"] = temperature
     body.update(provider.get("extra_obj") or {})
+    # размышление: по умолчанию берём настройку провайдера, но чат может её переопределить
+    if reasoning is not None:
+        if reasoning:
+            body.pop("reasoning_effort", None)
+        else:
+            extra = dict(provider.get("extra_obj") or {})
+            if "reasoning_effort" in extra:
+                body["reasoning_effort"] = "none"
     return body
 
 
@@ -133,11 +142,11 @@ def _request(provider, body, timeout=240):
 
 
 def chat(provider, model, messages, tools=None, on_delta=None, temperature=None,
-         chat_id="", timeout=240):
+         chat_id="", timeout=240, reasoning=None):
     """Non-streaming fallback / tool-less path."""
     if not model:
         raise RuntimeError("модель не выбрана")
-    body = _payload(provider, model, messages, tools, False, temperature)
+    body = _payload(provider, model, messages, tools, False, temperature, reasoning)
     t0 = time.time()
     try:
         resp = _request(provider, body, timeout)
@@ -160,12 +169,12 @@ def chat(provider, model, messages, tools=None, on_delta=None, temperature=None,
 
 
 def stream(provider, model, messages, tools=None, on_delta=None, temperature=None,
-           chat_id="", timeout=300, should_stop=None):
+           chat_id="", timeout=300, should_stop=None, reasoning=None):
     """SSE streaming. on_delta(kind, text) is called with 'text' / 'reasoning'.
     should_stop() — «стоп» из интерфейса: прерываем чтение на ближайшем чанке."""
     if not model:
         raise RuntimeError("модель не выбрана")
-    body = _payload(provider, model, messages, tools, True, temperature)
+    body = _payload(provider, model, messages, tools, True, temperature, reasoning)
     t0 = time.time()
     text_parts, reason_parts = [], []
     calls = {}
@@ -206,13 +215,28 @@ def stream(provider, model, messages, tools=None, on_delta=None, temperature=Non
                     idx = tc.get("index", 0)
                     slot = calls.setdefault(idx, {"id": "", "type": "function",
                                                   "function": {"name": "", "arguments": ""}})
-                    if tc.get("id"):
+                    if tc.get("id") and not slot["id"]:
                         slot["id"] = tc["id"]
                     fn = tc.get("function") or {}
-                    if fn.get("name"):
-                        slot["function"]["name"] += fn["name"]
-                    if fn.get("arguments"):
-                        slot["function"]["arguments"] += fn["arguments"]
+                    name = fn.get("name")
+                    if name:
+                        have = slot["function"]["name"]
+                        if not have:
+                            slot["function"]["name"] = name
+                        elif name != have and not have.endswith(name):
+                            # some proxies repeat the full name in every chunk
+                            slot["function"]["name"] = name if name.startswith(have) else have + name
+                    piece_args = fn.get("arguments")
+                    if piece_args:
+                        have = slot["function"]["arguments"]
+                        if not have:
+                            slot["function"]["arguments"] = piece_args
+                        elif piece_args == have or have.endswith(piece_args):
+                            pass          # repeated cumulative chunk
+                        elif piece_args.startswith(have):
+                            slot["function"]["arguments"] = piece_args  # cumulative, not delta
+                        else:
+                            slot["function"]["arguments"] = have + piece_args
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:400]
         db.log("error", "llm.http_error", {"status": exc.code, "detail": detail},
@@ -222,12 +246,20 @@ def stream(provider, model, messages, tools=None, on_delta=None, temperature=Non
         db.log("error", "llm.error", {"error": str(exc)[:400]}, chat_id=chat_id, provider=provider["name"])
         raise
     ms = int((time.time() - t0) * 1000)
+    out_calls = []
+    for k in sorted(calls):
+        slot = calls[k]
+        if not slot["function"]["name"]:
+            continue
+        if not slot["id"]:
+            slot["id"] = "call_" + uuid.uuid4().hex[:16]
+        out_calls.append(slot)
     db.log("info", "llm.stream_stopped" if stopped else "llm.stream_done",
            {"ms": ms, "chars": sum(len(p) for p in text_parts),
-            "usage": usage, "tool_calls": len(calls)},
+            "usage": usage, "tool_calls": len(out_calls)},
            chat_id=chat_id, provider=provider["name"])
     return {"text": "".join(text_parts), "reasoning": "".join(reason_parts),
-            "tool_calls": [calls[k] for k in sorted(calls)], "usage": usage, "ms": ms,
+            "tool_calls": out_calls, "usage": usage, "ms": ms,
             "stopped": stopped}
 
 

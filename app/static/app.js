@@ -1063,12 +1063,27 @@ async function loadGiga() {
 async function loadSettings() {
   const b = S.boot;
   $('#set-name').value = b.settings.agent_name || '';
-  applyAppearance({
-    theme: b.settings.theme || 'light',
-    hue: +(b.settings.hue || 221),
-    pattern: b.settings.pattern || 'none',
-    mascot: b.settings.mascot === undefined || b.settings.mascot === null ? true : String(b.settings.mascot) !== '0',
-  });
+  // внешний вид НЕ переприменяем: тема уже стоит на <html>, а смена вкладки
+  // не должна её трогать (был баг: вход в настройки тонировал интерфейс заново).
+  const root = document.documentElement;
+  const themeNow = root.dataset.theme === 'light' ? 'light' : 'dark';
+  const hueNow = (getComputedStyle(root).getPropertyValue('--h') || '').trim() || '221';
+  const patNow = root.dataset.pattern || 'none';
+  const mascotNow = root.dataset.mascot !== 'off';
+  $('#set-theme').value = themeNow;
+  $('#set-hue').value = hueNow;
+  $('#hue-val').value = hueNow;
+  for (const b of $$('#accent-presets [data-hue]')) {
+    const on = +b.dataset.hue === +hueNow;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+  for (const b of $$('#set-pattern [data-pattern]')) {
+    const on = b.dataset.pattern === patNow;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+  $('#set-mascot').checked = mascotNow;
   $('#set-subagents-mode').value = b.settings.subagents_mode || 'main';
   $('#set-subagents-limit').value = b.settings.subagents_limit || 4;
   $('#set-subagents-timeout').value = b.settings.subagents_timeout || 180;

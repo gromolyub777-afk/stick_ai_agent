@@ -93,8 +93,43 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    MAX_BODY = 64 * 1024 * 1024
+
+    def guard(self) -> bool:
+        """Локальный сервер: пускаем только свой origin.
+        Без этого чужая страница в браузере могла дёргать /api (CSRF) и
+        подсовывать свой Host (DNS-rebinding)."""
+        host = (self.headers.get("Host") or "").lower()
+        hostname = host.rsplit(":", 1)[0] if ":" in host else host
+        if hostname not in ("127.0.0.1", "localhost", "[::1]"):
+            self.send_json({"error": "forbidden host"}, 403)
+            return False
+        origin = (self.headers.get("Origin") or "").strip().rstrip("/")
+        if origin:
+            port = self.server.server_port
+            allowed = {f"http://127.0.0.1:{port}", f"http://localhost:{port}",
+                       f"http://[::1]:{port}"}
+            if origin not in allowed:
+                self.send_json({"error": "forbidden origin"}, 403)
+                return False
+        if self.command in ("POST", "PATCH", "PUT"):
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if ctype not in ("application/json", "multipart/form-data"):
+                self.send_json({"error": "нужен application/json"}, 415)
+                return False
+            try:
+                if int(self.headers.get("Content-Length") or 0) > self.MAX_BODY:
+                    self.send_json({"error": "слишком большое тело"}, 413)
+                    return False
+            except ValueError:
+                self.send_json({"error": "неверный Content-Length"}, 400)
+                return False
+        return True
+
     def body(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
+        if length > self.MAX_BODY:
+            length = 0
         if not length:
             return {}
         raw = self.rfile.read(length)
@@ -136,6 +171,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            # svg/xml не должен исполнить скрипт на нашем origin
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:")
             self.send_header("Content-Disposition", 'inline; filename="%s"' % p.name)
             self.end_headers()
             self.wfile.write(data)
@@ -164,6 +202,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- GET ----------
     def do_GET(self):
+        if not self.guard():
+            return
         path, qs = self.route()
         try:
             if path == "/" or path.startswith("/static/"):
@@ -176,7 +216,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({
                     "version": VERSION, "root": str(ROOT),
                     "projects": db.q("SELECT * FROM projects WHERE archived=0 ORDER BY sort, created_at"),
-                    "chats": db.q("SELECT id,project_id,title,provider,model,agent_id,archived,updated_at"
+                    "chats": db.q("SELECT id,project_id,title,provider,model,agent_id,reasoning,archived,updated_at"
                                   " FROM chats WHERE archived=0 ORDER BY updated_at DESC"),
                     "providers": [
                         dict(r, models=llm.PRESETS.get(r["name"], {}).get("models", []))
@@ -318,6 +358,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- POST ----------
     def do_POST(self):
+        if not self.guard():
+            return
         path, _ = self.route()
         try:
             if path.startswith("/api/chats/") and path.endswith("/stop"):
@@ -528,6 +570,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- PATCH / DELETE ----------
     def do_PATCH(self):
+        if not self.guard():
+            return
         path, _ = self.route()
         data = self.body()
         try:
@@ -541,7 +585,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(db.one("SELECT * FROM projects WHERE id=?", (pid,)))
             if path.startswith("/api/chats/"):
                 cid = path.split("/")[3]
-                for key in ("title", "model", "provider", "agent_id", "archived"):
+                for key in ("title", "model", "provider", "agent_id", "archived", "reasoning"):
                     if key in data:
                         db.run(f"UPDATE chats SET {key}=? WHERE id=?", (data[key], cid))
                 return self.send_json(db.one("SELECT * FROM chats WHERE id=?", (cid,)))
@@ -567,6 +611,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": str(exc)}, 500)
 
     def do_DELETE(self):
+        if not self.guard():
+            return
         path, _ = self.route()
         try:
             if path.startswith("/api/projects/"):

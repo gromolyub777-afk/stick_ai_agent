@@ -1,11 +1,17 @@
 """The agent loop: history -> streaming model -> tools -> repeat, plus skill capture."""
 import json
 import re
+import threading
+import time
+import uuid
 
+import agents
+import attachments
 import db
 import llm
 import memory
 import skills
+import subagents
 import tools
 
 MAX_STEPS = 8
@@ -35,6 +41,30 @@ SYSTEM = """Ты — {agent_name}, локальный ИИ-агент, живу�
 СКИЛЛЫ (готовые процедуры; читай через skill_read, если задача совпадает)
 {skills}
 
+ПЕРЕД РАБОТОЙ (важно)
+- Если задача расплывчата, допускает несколько путей, неясны входные данные, формат результата,
+  бюджет, права или критерии готовности — СНАЧАЛА вызови ask_user и задай 2–5 конкретных вопросов
+  с вариантами ответа. Не начинай инструменты, пока не получишь ответы.
+- Не спрашивай то, что можно узнать инструментом (fs_list, fs_read, sql, память) — сначала проверь.
+- Для простой однозначной просьбы («ответь одним словом», «покажи файл») вопросы не нужны.
+- После ответов кратко повтори план одной строкой и приступай.
+
+ДЕЛЕГИРОВАНИЕ
+- Инструмент delegate доступен тебе как main-агенту. Делегируй независимые подзадачи
+  субагентам с их моделью и характером; они работают только на чтение.
+- Если подходящего субагента нет, предложи создать его через agent_propose (полный черновик:
+  имя, роль, промпт, модель, инструменты, права), пользователь подтвердит.
+- Сам собирай результаты, проверяй их и давай один итоговый ответ. Не делегируй всю задачу.
+
+СТИЛЬ КОДА (ponytail)
+- Когда пишешь или правишь код: сначала прочитай затронутые места и найди все вызовы.
+- Минимальный работающий диф: YAGNI, переиспользуй существующее, не тяни зависимость ради пары строк.
+  Никаких обёрток, опций и «на будущее» без запроса. Сначала проверь, не решается ли это stdlib.
+- Не режь валидацию, обработку ошибок, безопасность и доступность. Неочевидный компромисс
+  помечай комментарием `shortcut: <предел>, <когда улучшить>`.
+- Для новой логики с ветвлением/циклом/парсером оставь маленькую проверку. В конце ответа —
+  одна строка: что не проверено и какой риск. Полные правила: skill_read ponytail.
+
 КАК РАБОТАТЬ
 - Сначала пойми задачу, потом действуй. Многошаговые задачи выполняй сам, не переспрашивая по мелочам.
 - У тебя есть инструменты и полный доступ к папке проекта. Просьба про интернет, файлы, код или
@@ -46,6 +76,22 @@ SYSTEM = """Ты — {agent_name}, локальный ИИ-агент, живу�
 - Перед необратимыми действиями (удаление, перезапись, отправка наружу) предупреди одной строкой.
 - Если задача явно повторяемая (её будут делать снова) — в конце предложи сохранить её как скилл.
 - Отвечай плотно, без воды и комплиментов. Код и команды — в блоках.
+
+ИНТЕРНЕТ (бесплатно, без ключей и платных API)
+- Свежие факты, новости и ссылки: web_search. Не отвечай «не знаю» без попытки поиска.
+- Открыть страницу и прочитать текст: web_read. Для простого скачивания файла — fetch_url.
+- GitHub: github_search / github_read.
+- Платные и ключевые сервисы (Exa, Jina, Groq/OpenAI Whisper, платные API) НЕ использовать.
+- Если поиск не дал результата, скажи это прямо и предложи другой запрос.
+
+ВИЗУАЛЬНЫЙ ВЫВОД
+- Таблицы и сравнения: обычная markdown-таблица. Для явного сравнения двух вариантов используй
+  блок ```compare с JSON вида {"title":"...","left":{"title":"A","points":["..."]},"right":{"title":"B","points":["..."]}}.
+- График: блок ```chart с JSON вида {"type":"bar|line|pie","title":"...","labels":["A","B"],
+  "series":[{"name":"...","values":[1,2]}]}. Если данных мало, график не нужен.
+- Схема процесса: блок ```mermaid с flowchart/sequenceDiagram.
+- SVG: можно вставить инлайновый <svg>...</svg> или блок ```svg; интерфейс отрисует его.
+- Не выводи график/схему, если пользователь просил только текст.
 
 КАРТИНКИ В ЧАТЕ
 - Показать картинку — одна строка markdown: ![короткое описание](имя_файла.jpg),
@@ -72,66 +118,241 @@ def agent_name() -> str:
     return db.setting("agent_name", "Стик") or "Стик"
 
 
+# chat_id -> {id, questions, intro, event, answers}
+QUESTIONS = {}
+QUESTIONS_LOCK = threading.Lock()
+
+
+def ask_user(chat_id: str, args: dict, emit, stop) -> str:
+    """Block the generation until the UI posts an answer, or stop/timeout."""
+    request_id = uuid.uuid4().hex[:10]
+    questions = args.get("questions") or []
+    if not isinstance(questions, list) or not questions:
+        questions = [{"id": "q1", "label": "Уточни, что именно нужно сделать?", "placeholder": "ответ"}]
+    event = threading.Event()
+    with QUESTIONS_LOCK:
+        QUESTIONS[chat_id] = {"id": request_id, "questions": questions,
+                              "intro": str(args.get("intro") or ""),
+                              "event": event, "answers": None}
+    emit("question", {"request_id": request_id, "intro": str(args.get("intro") or ""),
+                      "questions": questions})
+    deadline = time.monotonic() + 900
+    try:
+        while not event.wait(0.5):
+            if stop() or time.monotonic() > deadline:
+                break
+    finally:
+        with QUESTIONS_LOCK:
+            entry = QUESTIONS.pop(chat_id, None)
+    if entry and entry.get("answers") is not None:
+        return json.dumps({"ok": True, "answers": entry["answers"]}, ensure_ascii=False)
+    return json.dumps({"ok": False, "error": "пользователь не ответил"}, ensure_ascii=False)
+
+
+def answer_question(chat_id: str, request_id: str, answers: dict) -> bool:
+    with QUESTIONS_LOCK:
+        entry = QUESTIONS.get(chat_id)
+        if not entry or entry.get("id") != request_id:
+            return False
+        entry["answers"] = answers if isinstance(answers, dict) else {}
+        entry["event"].set()
+    return True
+
+
+def pending_question(chat_id: str):
+    with QUESTIONS_LOCK:
+        entry = QUESTIONS.get(chat_id)
+        if not entry:
+            return None
+        return {"request_id": entry["id"], "intro": entry["intro"],
+                "questions": entry["questions"]}
+
+
 def ui_lang() -> str:
     return {"ru": "русский", "en": "английский"}.get(db.setting("lang", "ru"), db.setting("lang", "ru"))
 
 
-def build_system(project: dict, model: str) -> str:
+def build_system(project: dict, model: str, agent: dict | None = None) -> str:
     import time
+    name = (agent or {}).get("name") or agent_name()
     values = dict(
-        agent_name=agent_name(), today=time.strftime("%d.%m.%Y"),
+        agent_name=name, today=time.strftime("%d.%m.%Y"),
         lang=ui_lang(), project_name=project["name"],
         folder=project["folder"] or "(не задана)", model=model or "(не выбрана)",
-        access="ДА" if project.get("full_access") else "НЕТ (только чтение внутри папки проекта)",
+        access="ДА" if project.get("full_access") and (agent or {}).get("full_access", 1)
+        else "НЕТ (только чтение внутри папки проекта)",
         memory=memory.digest() or "(пусто)",
         skills=skills.index_for_prompt() or "(пока нет)",
     )
     # подставляем только известные плейсхолдеры: фигурные скобки в тексте (JSON-примеры) не ломают промпт
-    return _PLACE.sub(lambda m: str(values.get(m.group(1), m.group(0))), SYSTEM)
+    text = _PLACE.sub(lambda m: str(values.get(m.group(1), m.group(0))), SYSTEM)
+    if agent:
+        prompt = (agent.get("system_prompt") or "").strip()
+        if prompt:
+            text += "\n\nРОЛЬ И ХАРАКТЕР АГЕНТА\n" + prompt
+        if agent.get("can_delegate"):
+            targets = agents.targets(project["id"], agent["id"])
+            if targets:
+                lines = [f"- {a['name']} (id: {a['id']}, модель: {a.get('model') or 'по умолчанию'})"
+                         for a in targets]
+                text += ("\n\nСУБАГЕНТЫ\nТы можешь делегировать часть работы инструментом delegate. "
+                         "Передай agent (id), task (чёткая задача) и при необходимости context. "
+                         "Субагенты работают только на чтение, их результат придёт тебе как tool-ответ. "
+                         "Не делегируй всю задачу целиком — только независимые подзадачи.\n" + "\n".join(lines))
+            else:
+                text += ("\n\nСУБАГЕНТЫ\nСейчас разрешённых субагентов нет. Если они нужны, "
+                         "предложи пользователю создать их через agent_propose.")
+        if str(project.get("full_access") or 0) == "0" and agent.get("full_access"):
+            text += "\n\nПРАВА\nПапка проекта только для чтения: запись и shell недоступны."
+    return text
 
 
-def history(chat_id: str, upto: int = 0):
-    rows = db.q("SELECT role, content, tools FROM messages WHERE chat_id=? AND id>? ORDER BY id DESC LIMIT ?",
-                (chat_id, upto, HISTORY))
+def _rows_to_messages(rows):
+    """DB rows -> OpenAI messages. Tool metadata lives in the `tools` column."""
     out = []
-    for row in reversed(rows):
-        if row["role"] == "tool":
+    for row in rows:
+        role = row["role"]
+        if role == "tool":
             meta = {}
             try:
                 meta = json.loads(row["tools"] or "{}")
             except Exception:
                 pass
-            out.append({"role": "tool", "tool_call_id": meta.get("tool_call_id") or "call",
-                        "content": row["content"] or ""})
+            if not isinstance(meta, dict):
+                meta = {}
+            msg = {"role": "tool",
+                   "tool_call_id": str(meta.get("tool_call_id") or ""),
+                   "content": row["content"] or ""}
+            name = str(meta.get("name") or "")
+            if name:
+                msg["name"] = name
+            out.append(msg)
             continue
-        if row["role"] == "assistant" and row["tools"]:
+        if role == "assistant" and row["tools"]:
             try:
                 calls = json.loads(row["tools"])
             except Exception:
                 calls = []
-            if calls:
+            if isinstance(calls, dict):
+                calls = [calls]
+            if isinstance(calls, list) and calls:
                 out.append({"role": "assistant", "content": row["content"] or None,
                             "tool_calls": calls})
                 continue
-        out.append({"role": row["role"], "content": row["content"] or ""})
+        content = row["content"] or ""
+        if role == "user" and row.get("context"):
+            content = (content + "\n\n" + row["context"]).strip()
+        out.append({"role": role, "content": content})
+    return out
 
-    # drop dangling tool_calls (interrupted run / older rows) so the API never sees them
+
+def _clean_calls(calls, tag: str = ""):
+    """Make tool_calls safe for strict OpenAI-compatible APIs.
+
+    Every call gets a non-empty unique id; missing ids are synthesised so the
+    assistant message and its tool replies always agree. Names/arguments are
+    coerced to strings (some proxies stream nulls).
+    """
+    cleaned = []
+    used = set()
+    for n, call in enumerate(calls or []):
+        if not isinstance(call, dict):
+            continue
+        fn = call.get("function")
+        if not isinstance(fn, dict):
+            fn = {}
+        name = str(fn.get("name") or "").strip()
+        if not name:
+            continue
+        args = fn.get("arguments")
+        if isinstance(args, (dict, list)):
+            args = json.dumps(args, ensure_ascii=False)
+        args = str(args or "{}")
+        cid = str(call.get("id") or "").strip()
+        if not cid or cid in used:
+            cid = f"call_{tag or 'x'}_{n}"
+        while cid in used:
+            cid += "_"
+        used.add(cid)
+        cleaned.append({"id": cid, "type": "function",
+                        "function": {"name": name, "arguments": args}})
+    return cleaned
+
+
+def _sanitize(messages):
+    """Remove anything that would make an OpenAI-compatible API reject history.
+
+    Keeps only complete tool groups: an assistant `tool_calls` message directly
+    followed by a tool reply for every id. Orphan tool rows (after a context
+    window cut, a stop or two overlapping runs) are dropped instead of being
+    sent to the provider.
+    """
+    out = []
     i = 0
-    while i < len(out):
-        msg = out[i]
-        if msg.get("tool_calls"):
-            ids = {c.get("id") for c in msg["tool_calls"]}
-            j, have = i + 1, set()
-            while j < len(out) and out[j]["role"] == "tool":
-                have.add(out[j].get("tool_call_id"))
+    total = len(messages)
+    while i < total:
+        msg = messages[i]
+        role = msg.get("role")
+        if role == "tool":
+            i += 1                      # no parent -> orphan, skip
+            continue
+        calls = msg.get("tool_calls")
+        if role == "assistant" and calls:
+            calls = _clean_calls(calls, tag=str(i))
+            if not calls:
+                if msg.get("content"):
+                    out.append({"role": "assistant", "content": msg["content"]})
+                i += 1
+                continue
+            pending = {c["id"] for c in calls}
+            by_name = {}
+            for c in calls:
+                by_name.setdefault(c["function"]["name"], []).append(c["id"])
+            answers = []
+            j = i + 1
+            while j < total and messages[j].get("role") == "tool":
+                reply = messages[j]
+                cid = str(reply.get("tool_call_id") or "")
+                if cid not in pending:
+                    # legacy rows stored the tool name instead of the call id
+                    names = by_name.get(str(reply.get("name") or ""), [])
+                    cid = next((x for x in names if x in pending), "")
+                if cid and cid in pending:
+                    pending.discard(cid)
+                    answers.append({"role": "tool", "tool_call_id": cid,
+                                    "content": reply.get("content") or ""})
                 j += 1
-            if not ids <= have:
-                msg.pop("tool_calls", None)
-                if not msg.get("content"):
-                    out.pop(i)
-                    continue
+            if pending:
+                # incomplete group (interrupted tool call): keep only visible text
+                if msg.get("content"):
+                    out.append({"role": "assistant", "content": msg["content"]})
+                i = j
+                continue
+            out.append({"role": "assistant", "content": msg.get("content"),
+                        "tool_calls": calls})
+            out.extend(answers)
+            i = j
+            continue
+        if role in ("user", "assistant", "system"):
+            out.append({"role": role, "content": msg.get("content") or ""})
         i += 1
     return out
+
+
+def history(chat_id: str, upto: int = 0):
+    """Valid, atomically-trimmed history for the provider.
+
+    The window always ends at the newest message; tool groups are never cut in
+    half. Old dangling rows in the database (from earlier crashes) are skipped
+    instead of poisoning every following request.
+    """
+    limit = max(HISTORY, 30)
+    rows = db.q("SELECT role, content, tools, context FROM messages WHERE chat_id=? AND id>? "
+                "ORDER BY id DESC LIMIT ?", (chat_id, upto, limit * 4))
+    msgs = _sanitize(_rows_to_messages(list(reversed(rows))))
+    if len(msgs) > limit:
+        msgs = _sanitize(msgs[-limit:])
+    return msgs
 
 
 def tokens(text: str) -> int:
@@ -154,10 +375,10 @@ def count_tokens(messages) -> int:
     return total
 
 
-def compose(chat_id: str, project: dict, model: str):
+def compose(chat_id: str, project: dict, model: str, agent: dict | None = None):
     """Системный промпт + изложение старой части чата + последние сообщения."""
     chat = db.one("SELECT summary, summary_upto FROM chats WHERE id=?", (chat_id,)) or {}
-    out = [{"role": "system", "content": build_system(project, model)}]
+    out = [{"role": "system", "content": build_system(project, model, agent)}]
     summary = (chat.get("summary") or "").strip()
     if summary:
         out.append({"role": "system",
@@ -246,11 +467,12 @@ def compress(chat_id: str, emit=None) -> dict:
 
 
 def _save(chat_id: str, role: str, content: str, reasoning: str = "", calls=None,
-          tin: int = 0, tout: int = 0) -> int:
-    mid = db.run("INSERT INTO messages(chat_id,role,content,reasoning,tools,tin,tout,created_at)"
-                 " VALUES(?,?,?,?,?,?,?,?)",
+          tin: int = 0, tout: int = 0, context: str = "", agent_id: str = "") -> int:
+    mid = db.run("INSERT INTO messages(chat_id,role,content,reasoning,tools,tin,tout,context,agent_id,created_at)"
+                 " VALUES(?,?,?,?,?,?,?,?,?,?)",
                  (chat_id, role, content or "", reasoning or "",
-                  json.dumps(calls, ensure_ascii=False) if calls else "", tin, tout, db.now()))
+                  json.dumps(calls, ensure_ascii=False) if calls else "", tin, tout,
+                  context or "", agent_id or "", db.now()))
     db.run("INSERT INTO fts_msg(content, chat_id) VALUES(?,?)", (content or "", chat_id))
     db.run("UPDATE chats SET updated_at=? WHERE id=?", (db.now(), chat_id))
     return mid
@@ -310,7 +532,7 @@ def _stopped(chat_id: str, text: str, emit) -> None:
         pass
 
 
-def run(chat_id: str, user_text: str, emit, should_stop=None) -> None:
+def run(chat_id: str, user_text: str, emit, should_stop=None, attachment_ids=None) -> None:
     stop = should_stop or (lambda: False)
     chat = db.one("SELECT * FROM chats WHERE id=?", (chat_id,))
     if not chat:
@@ -318,8 +540,11 @@ def run(chat_id: str, user_text: str, emit, should_stop=None) -> None:
         return
     project = db.one("SELECT * FROM projects WHERE id=?", (chat["project_id"],)) or {
         "id": "p_none", "name": "—", "folder": "", "full_access": 0}
-    provider_name = chat["provider"] or db.setting("default_provider", "deepseek")
-    model = chat["model"] or ""
+    agent = agents.resolve(chat)
+    aid = (agent or {}).get("id", "")
+    provider_name = ((agent or {}).get("provider") or chat["provider"]
+                     or db.setting("default_provider", "deepseek"))
+    model = (agent or {}).get("model") or chat["model"] or ""
     try:
         provider = llm.get_provider(provider_name)
     except Exception as exc:
@@ -333,23 +558,31 @@ def run(chat_id: str, user_text: str, emit, should_stop=None) -> None:
     if repeat:
         emit("repeat_hint", repeat)
 
+    atts = []
+    for att_id in attachment_ids or []:
+        row = db.one("SELECT * FROM attachments WHERE id=?", (att_id,))
+        if row and (not row["chat_id"] or row["chat_id"] == chat_id):
+            atts.append(row)
     _title(chat_id, user_text)
-    _save(chat_id, "user", user_text)
-    db.log("info", "agent.start", {"chars": len(user_text), "model": model},
+    mid = _save(chat_id, "user", user_text, context=attachments.context(atts), agent_id=aid)
+    for att in atts:
+        db.run("UPDATE attachments SET chat_id=?, message_id=? WHERE id=?", (chat_id, mid, att["id"]))
+    db.log("info", "agent.start", {"chars": len(user_text), "model": model,
+                                   "agent": aid, "attachments": len(atts)},
            chat_id=chat_id, provider=provider["name"])
 
-    messages = compose(chat_id, project, model)
+    messages = compose(chat_id, project, model, agent)
     # контекст подходит к пределу — сжимаем старую часть до обращения к модели
     try:
         stats = context_stats(chat_id)
         if stats["pct"] >= COMPRESS_AT * 100:
             emit("context", {**stats, "working": True})
             compress(chat_id)
-            messages = compose(chat_id, project, model)
+            messages = compose(chat_id, project, model, agent)
             emit("context", context_stats(chat_id))
     except Exception as exc:
         db.log("warn", "agent.compress_failed", {"error": str(exc)[:300]}, chat_id=chat_id)
-    schemas = tools._tool_defs(project)
+    schemas = tools._tool_defs(project, agent)
     tool_calls_total = 0
     seen = {}
     repeat_blocks = 0
@@ -369,27 +602,27 @@ def run(chat_id: str, user_text: str, emit, should_stop=None) -> None:
 
         try:
             resp = llm.stream(provider, model, messages, schemas,
-                              on_delta=_on_delta,
-                              chat_id=chat_id, should_stop=stop)
+                              on_delta=_on_delta, temperature=(agent or {}).get("temperature"),
+                              chat_id=chat_id, should_stop=stop,
+                              reasoning=chat.get("reasoning") if isinstance(chat, dict) else None)
         except Exception as exc:
             emit("error", {"message": str(exc)})
-            _save(chat_id, "assistant", f"⚠ {exc}")
+            _save(chat_id, "assistant", f"⚠ {exc}", agent_id=aid)
             return
         if resp.get("stopped"):
             _stopped(chat_id, "".join(partial), emit)
             return
-        calls = resp["tool_calls"]
+        calls = _clean_calls(resp.get("tool_calls") or [], tag=f"s{step}")
         usage = resp.get("usage") or {}
         if calls:
             messages.append({"role": "assistant", "content": resp["text"] or None, "tool_calls": calls})
-            _save(chat_id, "assistant", resp["text"], resp["reasoning"], calls,
-                  usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0))
+            assistant_mid = _save(chat_id, "assistant", resp["text"], resp["reasoning"], calls,
+                                  usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0),
+                                  agent_id=aid)
             hard_stuck = False
+            answered = set()
+            parsed = {}
             for call in calls:
-                if stop():
-                    _stopped(chat_id, "".join(partial), emit)
-                    return
-                name = call["function"]["name"]
                 raw = call["function"]["arguments"] or "{}"
                 try:
                     args = json.loads(raw)
@@ -402,35 +635,104 @@ def run(chat_id: str, user_text: str, emit, should_stop=None) -> None:
                     args = {str(k).strip().strip('"'): v for k, v in args.items()}
                 else:
                     args = {}
-                emit("tool_start", {"name": name, "args": raw[:400]})
-                db.log("info", "tool.call", {"name": name, "args": raw[:800]}, chat_id=chat_id)
-                key = (name, raw.strip())
-                if key in seen:
-                    repeat_blocks += 1
-                    result = ("[СТОП: этот вызов уже был в этом ходе, результат не изменится. "
-                              "Не повторяй его — возьми другой источник или другой инструмент, "
-                              "а если дело сделано, дай финальный текст.]\n" + seen[key][:1500])
-                    if repeat_blocks >= 3:
-                        hard_stuck = True
-                else:
-                    repeat_blocks = 0
-                    result = tools.call(name, args, project, chat_id)
-                    seen[key] = result
-                _save(chat_id, "tool", result, None,
-                      {"tool_call_id": call.get("id") or name, "name": name})
-                tool_calls_total += 1
-                db.log("info", "tool.result", {"name": name, "chars": len(result)}, chat_id=chat_id)
-                emit("tool_result", {"name": name, "result": result[:4000]})
-                messages.append({"role": "tool", "tool_call_id": call.get("id") or name,
-                                 "name": name, "content": result})
-            db.run("UPDATE chats SET tool_calls=tool_calls+? WHERE id=?", (len(calls), chat_id))
+                parsed[call["id"]] = args
+            question_results = {}
+            for call in calls:
+                if call["function"]["name"] == "ask_user":
+                    question_results[call["id"]] = ask_user(chat_id, parsed.get(call["id"], {}),
+                                                            emit, stop)
+            delegate_results = {}
+            delegate_items = []
+            for call in calls:
+                if stop():
+                    break
+                if call["function"]["name"] != "delegate" or not (agent or {}).get("can_delegate"):
+                    continue
+                args = parsed.get(call["id"], {})
+                target = agents.get(str(args.get("agent") or ""))
+                if not target or target["project_id"] != project["id"] or not target["can_be_delegated"]:
+                    delegate_results[call["id"]] = "[delegate: субагент не найден или делегирование запрещено]"
+                    continue
+                sys_prompt = build_system(project, target.get("model") or model, target)
+                delegate_items.append({"target": target, "task": str(args.get("task") or ""),
+                                       "context": str(args.get("context") or ""),
+                                       "system": sys_prompt, "cid": call["id"]})
+            if delegate_items:
+                outs = subagents.run_many(delegate_items, project, chat_id, emit, stop,
+                                          assistant_mid)
+                for item, out in zip(delegate_items, outs):
+                    delegate_results[item["cid"]] = out
+            try:
+                for call in calls:
+                    cid = call["id"]
+                    if stop():
+                        break
+                    name = call["function"]["name"]
+                    raw = call["function"]["arguments"] or "{}"
+                    args = parsed.get(cid, {})
+                    emit("tool_start", {"name": name, "args": raw[:400]})
+                    db.log("info", "tool.call", {"name": name, "args": raw[:800]}, chat_id=chat_id)
+                    key = (name, raw.strip())
+                    if name == "ask_user":
+                        result = question_results.get(cid, '{"ok": false, "error": "нет ответа"}')
+                    elif name == "delegate":
+                        result = delegate_results.get(cid, "[delegate: не выполнен]")
+                    elif key in seen:
+                        repeat_blocks += 1
+                        result = ("[СТОП: этот вызов уже был в этом ходе, результат не изменится. "
+                                  "Не повторяй его — возьми другой источник или другой инструмент, "
+                                  "а если дело сделано, дай финальный текст.]\n" + seen[key][:1500])
+                        if repeat_blocks >= 3:
+                            hard_stuck = True
+                    else:
+                        repeat_blocks = 0
+                        try:
+                            result = tools.call(name, args, project, chat_id)
+                        except Exception as exc:
+                            result = f"[ошибка инструмента {name}: {type(exc).__name__}: {exc}]"
+                            db.log("warn", "tool.failed", {"name": name, "error": str(exc)[:300]},
+                                   chat_id=chat_id)
+                        seen[key] = result
+                    answered.add(cid)
+                    _save(chat_id, "tool", result, None,
+                          {"tool_call_id": cid, "name": name})
+                    messages.append({"role": "tool", "tool_call_id": cid,
+                                     "name": name, "content": result})
+                    tool_calls_total += 1
+                    db.log("info", "tool.result", {"name": name, "chars": len(result)}, chat_id=chat_id)
+                    emit("tool_result", {"name": name, "result": result[:4000]})
+                    if name == "agent_propose":
+                        props = agents.proposals(project["id"])
+                        if props:
+                            emit("agent_offer", props[0])
+                    if hard_stuck:
+                        break
+            finally:
+                # никогда не оставляем assistant.tool_calls без ответов: иначе
+                # следующий запрос к API падает с HTTP 400 и чат «залипает»
+                for call in calls:
+                    cid = call["id"]
+                    if cid in answered:
+                        continue
+                    name = call["function"]["name"]
+                    result = "⏹ вызов не выполнен: генерация остановлена"
+                    _save(chat_id, "tool", result, None, {"tool_call_id": cid, "name": name})
+                    messages.append({"role": "tool", "tool_call_id": cid,
+                                     "name": name, "content": result})
+            db.run("UPDATE chats SET tool_calls=tool_calls+? WHERE id=?", (len(answered), chat_id))
+            if stop():
+                # текст этого шага уже сохранён вместе с tool_calls; если отдать
+                # его ещё раз в stopped, в истории появится дубль реплики
+                _stopped(chat_id, "", emit)
+                return
             if hard_stuck:
                 capped = True
                 break
             continue
         text = _ensure_images(resp["text"], messages, emit)
         _save(chat_id, "assistant", text, resp["reasoning"], None,
-              usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0))
+              usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0),
+              agent_id=aid)
         emit("done", {"ms": resp.get("ms", 0), "usage": usage, "steps": step + 1})
         break
     else:
@@ -447,10 +749,10 @@ def run(chat_id: str, user_text: str, emit, should_stop=None) -> None:
             text = _ensure_images(text, messages, emit)
             _save(chat_id, "assistant", text, final.get("reasoning"), None,
                   (final.get("usage") or {}).get("prompt_tokens", 0),
-                  (final.get("usage") or {}).get("completion_tokens", 0))
+                  (final.get("usage") or {}).get("completion_tokens", 0), agent_id=aid)
         except Exception as exc:
             text = f"Готово, но итог не сложился: {exc}"
-            _save(chat_id, "assistant", text)
+            _save(chat_id, "assistant", text, agent_id=aid)
         emit("done", {"ms": 0, "usage": {}, "steps": MAX_STEPS, "capped": True})
 
     if tool_calls_total >= 2 and not db.one("SELECT id FROM proposals WHERE chat_id=? AND status='new'", (chat_id,)):

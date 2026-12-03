@@ -631,6 +631,68 @@ function ProposalCard({ proposal, onApprove, onReject, onEdit }) {
   </div>;
 }
 
+
+/* ---------- выбор модели: дерево провайдер → модели ---------- */
+const REASONING_MODEL = /reasoner|thinking|(^|[^a-z])o[34](-|$)|r1$|gigachat-3-(pro|ultra)/i;
+const isReasoningModel = (m) => REASONING_MODEL.test(m || "");
+
+function ModelMenu({ providers, provider, model, reasoning, onPick, onReasoning, busy }) {
+  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState("");
+  const box = useRef(null);
+  useEffect(() => { if (open) setExpanded(provider || ""); }, [open, provider]);
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDoc); document.removeEventListener("keydown", onKey); };
+  }, [open]);
+  const current = providers.find((p) => p.name === provider);
+  return <div className="model-menu" ref={box}>
+    <button className="model-btn" onClick={() => setOpen((v) => !v)} aria-haspopup="true" aria-expanded={open}
+      title="провайдер и модель">
+      <span className="model-op">{current ? (current.label || current.name) : "провайдер"}</span>
+      <span className="model-sep" aria-hidden="true">/</span>
+      <span className="model-name">{model || current?.model_default || "по умолчанию"}</span>
+      {reasoning ? <span className="model-badge" title="размышление включено">✦</span> : null}
+      <span className={"model-caret" + (open ? " up" : "")} aria-hidden="true">▾</span>
+    </button>
+    {open && <div className="model-pop">
+      <div className="model-pop-head">провайдер → модель</div>
+      <div className="model-ops">
+        {providers.map((p) => {
+          const models = [...new Set([p.model_default, ...(p.models || [])].filter(Boolean))];
+          const isOpen = expanded === p.name;
+          const active = p.name === provider;
+          return <div className={"op" + (active ? " active" : "")} key={p.name}>
+            <button className="op-row" onClick={() => setExpanded(isOpen ? "" : p.name)} aria-expanded={isOpen}>
+              <span className="op-dot" aria-hidden="true" />
+              <span className="op-label">{p.label || p.name}</span>
+              <span className="op-meta">{models.length}</span>
+              <span className={"op-caret" + (isOpen ? " up" : "")} aria-hidden="true">▾</span>
+            </button>
+            {isOpen && <div className="op-models">
+              {models.map((m) => <button key={m} className={"mdl" + (active && m === model ? " on" : "")}
+                onClick={() => { onPick(p.name, m); setOpen(false); }}>
+                <span className="mdl-name">{m}</span>
+                {isReasoningModel(m) && <span className="mdl-tag">размышление</span>}
+              </button>)}
+              {!models.length && <div className="op-empty">модели не заданы</div>}
+            </div>}
+          </div>;
+        })}
+      </div>
+      <div className="model-foot">
+        <span className="model-foot-label">размышление в чате</span>
+        <button className={"switch" + (reasoning ? " on" : "")} role="switch" aria-checked={!!reasoning}
+          aria-label="размышление" disabled={busy} onClick={() => onReasoning(!reasoning)}><i /></button>
+      </div>
+    </div>}
+  </div>;
+}
+
 /* ---------- main ---------- */
 
 function App() {
@@ -980,6 +1042,28 @@ function App() {
     setLive(null);
   };
 
+  const pickModel = async (provider, model) => {
+    try {
+      if (chat?.id) {
+        const updated = await api(`/api/chats/${chat.id}`, { method: "PATCH", body: { provider, model } });
+        setChat(updated); chatRef.current = updated; window.STICK.state.chat = updated;
+      } else {
+        setChat((c) => ({ ...(c || {}), provider, model }));
+      }
+    } catch (exc) { setNotice(String(exc.message || exc)); }
+  };
+
+  const toggleReasoning = async (next) => {
+    try {
+      if (chat?.id) {
+        const updated = await api(`/api/chats/${chat.id}`, { method: "PATCH", body: { reasoning: next ? 1 : 0 } });
+        setChat(updated); chatRef.current = updated; window.STICK.state.chat = updated;
+      } else {
+        setChat((c) => ({ ...(c || {}), reasoning: next ? 1 : 0 }));
+      }
+    } catch (exc) { setNotice(String(exc.message || exc)); }
+  };
+
   const approve = async (id) => {
     try { await api(`/api/agent-proposals/${id}/accept`, { method: "POST", body: {} }); }
     catch (exc) { setNotice(String(exc.message || exc)); }
@@ -1010,7 +1094,9 @@ function App() {
         <select value={chat?.agent_id || currentAgent?.id || ""} onChange={(e) => selectAgent(e.target.value)}>
           {agents.map((a) => <option key={a.id} value={a.id}>{a.emoji} {a.name}{a.is_main ? " · main" : ""}</option>)}
         </select>
-        <span className="model-label">{effectiveModel || "модель по умолчанию"}</span>
+        <ModelMenu providers={providers} provider={currentAgent?.provider || chat?.provider || ""}
+          model={effectiveModel} reasoning={!!(chat?.reasoning)} busy={busy}
+          onPick={pickModel} onReasoning={toggleReasoning} />
       </div>
       <div className="chat-tools">
         {project && <button className="icon-pill" onClick={async () => {
@@ -1023,6 +1109,7 @@ function App() {
     </div>
 
     <div className="thread" ref={thread} onScroll={onScroll}>
+      <div className="thread-inner">
       {!messages.length && !live && <div className="empty-chat">
         <div className="empty-mark">✦</div>
         <h2>что делаем?</h2>
@@ -1036,6 +1123,7 @@ function App() {
       <LiveMessage live={live} agents={agents} running={busy} />
       {proposals.length > 0 && <div className="proposals">{proposals.map((p) =>
         <ProposalCard key={p.id} proposal={p} onApprove={approve} onReject={reject} onEdit={editProposal} />)}</div>}
+      </div>
     </div>
 
     <Mascot state={mascotState} enabled={mascotOn} composerRef={composerRef} />
