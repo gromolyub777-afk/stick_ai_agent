@@ -306,6 +306,9 @@ class Handler(BaseHTTPRequestHandler):
                     db.set_setting("giga_creds", values["GIGACHAT_CREDENTIALS"])
                     db.set_setting("giga_scope", values["GIGACHAT_SCOPE"])
                     db.set_setting("giga_model", values["GIGACHAT_MODEL"])
+                elif not db.setting("giga_creds", ""):
+                    return self.send_json({"ok": False, "error": "нет авторизационных данных "
+                                           "GigaChat: вставь client_id:client_secret"}, 400)
                 proc.write_env(values)
                 return self.send_json(proc.start())
             if path == "/api/gigachat/stop":
@@ -318,7 +321,14 @@ class Handler(BaseHTTPRequestHandler):
                     subprocess.Popen(["xdg-open", target])
                 return self.send_json({"ok": True, "path": target})
             if path == "/api/shutdown":
-                threading.Timer(0.4, lambda: os._exit(0)).start()
+                def _bye():
+                    # os._exit обходит finally в main(): прокси иначе остаётся
+                    # висеть на 8090 после перезапуска стика
+                    try:
+                        proc.stop()
+                    finally:
+                        os._exit(0)
+                threading.Timer(0.4, _bye).start()
                 return self.send_json({"ok": True})
             return self.send_text("not found", 404)
         except Exception as exc:
@@ -364,10 +374,18 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path.startswith("/api/projects/"):
                 pid = path.split("/")[3].split("?")[0]
+                if not db.one("SELECT id FROM projects WHERE id=?", (pid,)):
+                    return self.send_text("not found", 404)
+                chat_ids = [row["id"] for row in (db.q("SELECT id FROM chats WHERE project_id=?", (pid,)) or [])]
+                for cid in chat_ids:
+                    db.run("DELETE FROM fts_msg WHERE chat_id=?", (cid,))
+                    db.run("DELETE FROM proposals WHERE chat_id=?", (cid,))
                 db.run("DELETE FROM messages WHERE chat_id IN (SELECT id FROM chats WHERE project_id=?)", (pid,))
                 db.run("DELETE FROM chats WHERE project_id=?", (pid,))
+                db.run("DELETE FROM memories WHERE project_id=?", (pid,))
                 db.run("DELETE FROM projects WHERE id=?", (pid,))
-                return self.send_json({"ok": True})
+                db.log("info", "project.deleted", {"project": pid, "chats": len(chat_ids)})
+                return self.send_json({"ok": True, "chats": len(chat_ids)})
             if path.startswith("/api/chats/"):
                 cid = path.split("/")[3]
                 db.run("DELETE FROM messages WHERE chat_id=?", (cid,))
@@ -393,6 +411,26 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": str(exc)}, 500)
 
     # ---------- SSE ----------
+    def ensure_gigachat(self, chat_id: str, emit) -> bool:
+        """Прокси GigaChat поднимается по требованию.
+
+        Без этого первый же запрос к 127.0.0.1:8090 падает с «подключение не
+        установлено»: прокси запускается только кнопкой в настройках, а после
+        старта ему нужно несколько секунд, чтобы начать слушать порт.
+        """
+        row = db.one("SELECT provider FROM chats WHERE id=?", (chat_id,))
+        if not row or (row["provider"] or "") != "gigachat":
+            return True
+        if proc.port_open():
+            return True
+        res = proc.ensure_started(wait=60)
+        if res.get("ok"):
+            return True
+        reason = str(res.get("error") or "прокси не запустился")
+        db.log("error", "gigachat.autostart_failed", {"error": reason}, chat_id=chat_id)
+        emit("error", {"message": "GigaChat: " + reason})
+        return False
+
     def stream_chat(self, chat_id: str):
         data = self.body()
         text = (data.get("text") or "").strip()
@@ -413,7 +451,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise SystemExit
 
         try:
-            agent.run(chat_id, text, emit)
+            if self.ensure_gigachat(chat_id, emit):
+                agent.run(chat_id, text, emit)
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as exc:

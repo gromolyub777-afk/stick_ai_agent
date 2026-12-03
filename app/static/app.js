@@ -622,6 +622,9 @@ function projectModal(p = null) {
     <label>${esc(t('name', 'название'))}<input class="input" name="name" value="${esc(p?.name || '')}"></label>
     <label>${esc(t('folder', 'папка'))}<input class="input" name="folder" value="${esc(p?.folder || '')}" placeholder="C:\\work"></label>
     <label class="toggle" style="flex-direction:row"><input type="checkbox" name="full_access" ${p?.full_access ? 'checked' : ''}><span></span>${esc(t('full_access', 'полный доступ (запись и shell)'))}</label>
+    ${isNew ? '' : `<div class="row" style="justify-content:flex-start">
+      <button type="button" class="ghost danger" data-del-project="1">${esc(t('delete_project', 'удалить проект'))}</button>
+    </div>`}
   `, [
     { label: t('cancel', 'отмена'), onClick: () => closeModal() },
     {
@@ -647,6 +650,32 @@ function projectModal(p = null) {
     },
   ]);
   wrap.hidden = false;
+  const delBtn = form.querySelector('[data-del-project]');
+  if (delBtn) {
+    delBtn.onclick = async () => {
+      const count = chatsOf(p.id).length;
+      const question = count
+        ? `Удалить проект «${p.name}» и ${count} чат(ов) в нём безвозвратно?`
+        : `Удалить проект «${p.name}» безвозвратно?`;
+      if (!confirm(question)) return;
+      await api('/api/projects/' + p.id, { method: 'DELETE' });
+      S.boot.projects = S.boot.projects.filter((x) => x.id !== p.id);
+      S.boot.chats = S.boot.chats.filter((x) => x.project_id !== p.id);
+      closeModal();
+      if (S.project && S.project.id === p.id) {
+        const next = S.boot.projects[0] || null;
+        if (next) {
+          await selectProject(next.id);
+        } else {
+          S.project = null; S.chat = null; S.messages = [];
+          localStorage.removeItem('stick.project');
+          renderProjects(); renderChats(); renderThread(); updateTopbar();
+        }
+      } else {
+        renderProjects(); renderChats(); updateTopbar();
+      }
+    };
+  }
   form.querySelector('input[name=name]').focus();
 }
 

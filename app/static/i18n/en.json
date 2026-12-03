@@ -39,6 +39,7 @@
   "cancel": "cancel",
   "archive": "archive",
   "delete": "delete",
+  "delete_project": "delete project",
   "confirm_del": "Delete permanently?",
   "confirm_full": "Full access lets the agent write files and run commands. Enable?",
   "confirm_exit": "Stop the server? You can close the window.",

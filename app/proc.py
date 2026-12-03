@@ -25,12 +25,27 @@ def env_file() -> Path:
 
 
 def write_env(values: dict) -> None:
+    """Обновляет .env, не теряя остальные ключи и уже сохранённые значения.
+
+    Раньше файл перезаписывался целиком: пустая настройка в панели стирала
+    GIGACHAT_CREDENTIALS вместе с таймаутами, и прокси отвечал 401.
+    """
     GIGA_DIR.mkdir(parents=True, exist_ok=True)
-    lines = ["# создано панелью настроек стика"]
+    path = env_file()
+    current: dict[str, str] = {}
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = line.strip()
+            if not s or s.startswith("#") or "=" not in s:
+                continue
+            key, val = s.split("=", 1)
+            current[key.strip()] = val.strip()
     for key, value in values.items():
-        if value != "" and value is not None:
-            lines.append(f"{key}={value}")
-    env_file().write_text("\n".join(lines) + "\n", "utf-8")
+        if value not in (None, ""):
+            current[key] = str(value)
+    lines = ["# создано панелью настроек стика — остальные ключи сохранены"]
+    lines.extend(f"{k}={v}" for k, v in current.items())
+    path.write_text("\n".join(lines) + "\n", "utf-8")
 
 
 def status() -> dict:
@@ -40,12 +55,52 @@ def status() -> dict:
             "has_env": env_file().exists(), "log": str(LOG)}
 
 
+def credentials() -> str:
+    """GIGACHAT_CREDENTIALS из .env (пустая строка, если ключа нет)."""
+    if not env_file().exists():
+        return ""
+    for line in env_file().read_text("utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if line.startswith("GIGACHAT_CREDENTIALS="):
+            value = line.split("=", 1)[1].strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            return value.strip()
+    return ""
+
+
+def _wait_port(wait: float) -> bool:
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        if port_open():
+            return True
+        if PROC is not None and PROC.poll() is not None:
+            return False
+        time.sleep(0.5)
+    return port_open()
+
+
+def ensure_started(wait: int = 60) -> dict:
+    """Поднять прокси, если в .env есть ключ. Без ключа молча выходим."""
+    if port_open():
+        return {"ok": True, "note": "прокси уже слушает 8090", **status()}
+    if not credentials():
+        return {"ok": False, "error": "нет GIGACHAT_CREDENTIALS в runtime\\gpt2giga\\.env"}
+    return start(wait=wait)
+
+
 def start(wait: int = 40) -> dict:
     global PROC
     if port_open():
         return {"ok": True, "note": "прокси уже слушает 8090", **status()}
     if PROC is not None and PROC.poll() is None:
-        return {"ok": True, "note": "уже запущен", **status()}
+        # процесс уже есть, но порт ещё не слушает (uvicorn поднимается) — дождаться,
+        # иначе первый же запрос к 8090 падает с «подключение не установлено»
+        if _wait_port(wait):
+            return {"ok": True, "note": "запущен", **status()}
+        if PROC.poll() is None:
+            return {"ok": False, "error": "порт 8090 не открылся за отведённое время",
+                    "log": tail_log(30)}
     LOG.parent.mkdir(parents=True, exist_ok=True)
     GIGA_DIR.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
@@ -82,14 +137,25 @@ def start(wait: int = 40) -> dict:
 
 
 def stop() -> dict:
+    """Останавливает прокси вместе с дочерними процессами.
+
+    terminate() на Windows гасит только родителя: воркеры uvicorn остаются жить
+    и держат порт 8090, из-за чего после перезапуска стика на 8090 висит
+    «чужой» прокси со старым кэшем токена.
+    """
     global PROC
     if PROC is not None and PROC.poll() is None:
-        PROC.terminate()
+        pid = PROC.pid
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            PROC.terminate()
         try:
             PROC.wait(8)
         except subprocess.TimeoutExpired:
             PROC.kill()
-        db.log("info", "gpt2giga.stop", {"pid": PROC.pid})
+        db.log("info", "gpt2giga.stop", {"pid": pid})
     PROC = None
     return {"ok": True, **status()}
 
