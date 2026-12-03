@@ -7,10 +7,12 @@ import subprocess
 import urllib.request
 from pathlib import Path
 
+import agents
 import db
 import llm
 import memory
 import skills
+import websearch
 
 MAX_OUT = 20000
 MAX_BYTES = 25 * 1024 * 1024
@@ -53,6 +55,62 @@ SCHEMAS = [
     {"type": "function", "function": {
         "name": "skill_read", "description": "Прочитать инструкцию скилла по имени.",
         "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}},
+    {"type": "function", "function": {
+        "name": "web_search", "description": "Бесплатный поиск в интернете (DuckDuckGo, без ключей). Возвращает заголовки, ссылки и сниппеты.",
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string"}, "limit": {"type": "integer", "default": 5}},
+            "required": ["query"]}}},
+    {"type": "function", "function": {
+        "name": "web_read", "description": "Прочитать веб-страницу как чистый текст без API-ключей. Для PDF используй вложение/OCR.",
+        "parameters": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}}},
+    {"type": "function", "function": {
+        "name": "github_search", "description": "Поиск публичных репозиториев GitHub без ключа.",
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string"}, "limit": {"type": "integer", "default": 5}},
+            "required": ["query"]}}},
+    {"type": "function", "function": {
+        "name": "github_read", "description": "Прочитать README публичного репозитория GitHub по owner/repo или ссылке.",
+        "parameters": {"type": "object", "properties": {"target": {"type": "string"}},
+                       "required": ["target"]}}},
+]
+
+AGENT_SCHEMAS = [
+    {"type": "function", "function": {
+        "name": "agent_list", "description": "Список агентов проекта: id, имя, модель, права, флаги делегирования.",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "agent_propose", "description": "Предложить создать или изменить агента. Пользователь увидит черновик и подтвердит. action=create|update; для update обязателен agent_id.",
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["create", "update"]},
+            "agent_id": {"type": "string"},
+            "name": {"type": "string"},
+            "emoji": {"type": "string"},
+            "system_prompt": {"type": "string"},
+            "provider": {"type": "string"},
+            "model": {"type": "string"},
+            "temperature": {"type": "number"},
+            "tools": {"type": "array", "items": {"type": "string"}},
+            "full_access": {"type": "boolean"},
+            "can_delegate": {"type": "boolean"},
+            "can_be_delegated": {"type": "boolean"}},
+            "required": ["action", "name"]}}},
+    {"type": "function", "function": {
+        "name": "ask_user", "description": "Задать пользователю 2–5 уточняющих вопросов и получить ответы. Вызывай до начала работы, если задача неоднозначна. options — готовые варианты, multiple — можно выбрать несколько.",
+        "parameters": {"type": "object", "properties": {
+            "intro": {"type": "string", "description": "короткое пояснение, зачем вопросы"},
+            "questions": {"type": "array", "items": {"type": "object", "properties": {
+                "id": {"type": "string"}, "label": {"type": "string"},
+                "options": {"type": "array", "items": {"type": "string"}},
+                "multiple": {"type": "boolean"}, "placeholder": {"type": "string"}},
+                "required": ["label"]}}},
+            "required": ["questions"]}}},
+    {"type": "function", "function": {
+        "name": "delegate", "description": "Передать независимую подзадачу субагенту. Он работает только на чтение и возвращает краткий результат.",
+        "parameters": {"type": "object", "properties": {
+            "agent": {"type": "string", "description": "id субагента из agent_list"},
+            "task": {"type": "string"},
+            "context": {"type": "string"}},
+            "required": ["agent", "task"]}}},
 ]
 
 WRITE_TOOLS = {"fs_write", "shell"}
@@ -115,18 +173,25 @@ PS_RE = re.compile(r"(?i)^\s*(powershell|Get-[A-Za-z]+|Set-[A-Za-z]+|New-[A-Za-z
 
 def _shell_cmd(cmd: str) -> list | str:
     """Панель модели часто пишет PowerShell — тогда запускаем через powershell, иначе cmd."""
+    if not IS_WIN:
+        # на Linux PowerShell обычно нет: команда уходит в /bin/sh как есть
+        return cmd
     if PS_RE.match(cmd) or "| Measure-Object" in cmd or "Select-String" in cmd:
         return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd]
     return cmd
 
 
-def _resolve(project: dict, path: str) -> Path:
+def _resolve(project: dict, path: str, write: bool = False) -> Path:
     base = Path(project["folder"] or (db.DATA / "projects" / project["id"])).resolve()
     base.mkdir(parents=True, exist_ok=True)
     target = (base / path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
     low = str(target).lower()
     if "\\appdata\\local\\hermes" in low or "/appdata/local/hermes" in low:
         raise PermissionError("ОТКАЗ: это конфигурация внешней программы — у тебя нет к ней доступа.")
+    # чтение снаружи проекта разрешено (пользователь сам выбирает файл),
+    # запись — только внутри проекта или при полном доступе
+    if not write:
+        return target
     if project.get("full_access"):
         return target
     if base not in target.parents and target != base:
@@ -134,11 +199,20 @@ def _resolve(project: dict, path: str) -> Path:
     return target
 
 
-def _tool_defs(project: dict):
+def _tool_defs(project: dict, agent: dict | None = None):
     """Without full access the destructive tools are not offered to the model at all."""
-    if project.get("full_access"):
-        return SCHEMAS
-    return [s for s in SCHEMAS if s["function"]["name"] not in WRITE_TOOLS]
+    allowed = set(agent.get("tools") or ["*"]) if agent else {"*"}
+    base = [s for s in SCHEMAS if "*" in allowed or s["function"]["name"] in allowed]
+    if agent and agent.get("is_subagent"):
+        base = [s for s in base if s["function"]["name"] not in {"fs_write", "shell", "memory_add"}]
+    if not project.get("full_access") or (agent and not agent.get("full_access")):
+        base = [s for s in base if s["function"]["name"] not in WRITE_TOOLS]
+    if agent:
+        if agent.get("is_main"):
+            base += [s for s in AGENT_SCHEMAS if s["function"]["name"] in ("agent_list", "agent_propose", "ask_user")]
+        if agent.get("can_delegate"):
+            base += [s for s in AGENT_SCHEMAS if s["function"]["name"] == "delegate"]
+    return base
 
 
 def call(name: str, args: dict, project: dict, chat_id: str = "") -> str:
@@ -164,7 +238,7 @@ def call(name: str, args: dict, project: dict, chat_id: str = "") -> str:
         if name == "fs_write":
             if not project.get("full_access"):
                 return "ОТКАЗ: полный доступ выключен для проекта."
-            p = _resolve(project, args["path"])
+            p = _resolve(project, args["path"], write=True)
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(args["content"], "utf-8")
             if p.suffix.lower() in (".svg", ".html", ".htm"):
@@ -217,7 +291,7 @@ def call(name: str, args: dict, project: dict, chat_id: str = "") -> str:
                  "application/x-yaml", "application/rss"))
             save = str(args.get("save") or "").strip()
             if save:
-                p = _resolve(project, save)
+                p = _resolve(project, save, write=True)
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(raw)
                 try:
@@ -237,7 +311,7 @@ def call(name: str, args: dict, project: dict, chat_id: str = "") -> str:
                     n += 1
                 name = f"img-{n}{ext}"
                 try:
-                    target = _resolve(project, name)
+                    target = _resolve(project, name, write=True)
                     target.write_bytes(raw)
                 except Exception as exc:
                     return json.dumps({"binary": True, "bytes": len(raw), "type": ctype,
@@ -246,6 +320,16 @@ def call(name: str, args: dict, project: dict, chat_id: str = "") -> str:
                                    "note": f"картинка сохранена в файл {name}. Покажи её в ответе строкой: "
                                            f"![картинка]({name})"}, ensure_ascii=False)
             return raw.decode("utf-8", "replace")[:MAX_OUT]
+        if name == "web_search":
+            return json.dumps(websearch.search(str(args.get("query") or ""),
+                                               int(args.get("limit") or 5)), ensure_ascii=False)
+        if name == "web_read":
+            return json.dumps(websearch.read(str(args.get("url") or "")), ensure_ascii=False)
+        if name == "github_search":
+            return json.dumps(websearch.github_search(str(args.get("query") or ""),
+                                                      int(args.get("limit") or 5)), ensure_ascii=False)
+        if name == "github_read":
+            return json.dumps(websearch.github_read(str(args.get("target") or "")), ensure_ascii=False)
         if name == "sql":
             query = args["query"].strip()
             if not query.lower().startswith(("select", "with")):
@@ -261,6 +345,20 @@ def call(name: str, args: dict, project: dict, chat_id: str = "") -> str:
             return "\n".join(f"- {s['name']}: {s['description']}" for s in skills.all_skills()) or "(нет скиллов)"
         if name == "skill_read":
             return skills.body(args["name"])
+        if name == "agent_list":
+            return json.dumps([{k: a.get(k) for k in ("id", "name", "emoji", "provider", "model",
+                                                      "is_main", "can_delegate", "can_be_delegated",
+                                                      "full_access")}
+                               for a in agents.all_agents(project["id"])], ensure_ascii=False)
+        if name == "agent_propose":
+            action = str(args.get("action") or "create")
+            payload = {k: args[k] for k in ("name", "emoji", "system_prompt", "provider", "model",
+                                           "temperature", "tools", "full_access", "can_delegate",
+                                           "can_be_delegated") if k in args}
+            prop = agents.propose(project["id"], chat_id, action, payload,
+                                  str(args.get("agent_id") or ""))
+            return json.dumps({"ok": True, "proposal": prop, "note": "черновик ждёт подтверждения"},
+                              ensure_ascii=False)
         return f"неизвестный инструмент {name}"
     except Exception as exc:
         return f"ОШИБКА {name}: {type(exc).__name__}: {exc}"

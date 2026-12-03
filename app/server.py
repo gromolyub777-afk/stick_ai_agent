@@ -766,7 +766,8 @@ def _chrome_binary() -> Path | None:
             if path.exists():
                 return path
         return None
-    for rel in (("runtime", "chromium", "chrome-linux", "chrome"),
+    for rel in (("runtime", "chromium", "chrome-linux64", "chrome"),
+                ("runtime", "chromium", "chrome-linux", "chrome"),
                 ("runtime", "chromium", "chrome")):
         path = ROOT.joinpath(*rel)
         if path.exists() and os.access(path, os.X_OK):

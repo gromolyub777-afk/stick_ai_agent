@@ -57,7 +57,8 @@ def ocr_bytes(data: bytes, lang: str = "rus+eng") -> dict:
         proc = subprocess.run([_tesseract(), "stdin", "stdout", "-l", lang, "--psm", "6"],
                               input=data, capture_output=True, timeout=OCR_TIMEOUT, env=_env())
     except FileNotFoundError:
-        return {"ok": False, "text": "", "error": "Tesseract не найден (runtime/tesseract)"}
+        return {"ok": False, "text": "", "error": "Tesseract не найден: положи файлы в runtime/tesseract "
+                                                   "или поставь пакет tesseract-ocr (Linux)"}
     except subprocess.TimeoutExpired:
         return {"ok": False, "text": "", "error": "OCR не уложился в таймаут"}
     text = proc.stdout.decode("utf-8", "replace").replace("\r\n", "\n").strip()
