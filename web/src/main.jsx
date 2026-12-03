@@ -719,6 +719,7 @@ function App() {
   const [mascotOn, setMascotOn] = useState(() => document.documentElement.dataset.mascot !== "off");
   const wasBusy = useRef(false);
   const composerRef = useRef(null);
+  const fileRef = useRef(null);
 
   useEffect(() => {
     const sync = () => setMascotOn(document.documentElement.dataset.mascot !== "off");
@@ -874,12 +875,6 @@ function App() {
       if (!res.ok) throw new Error(res.error || "не удалось прочитать файл");
       setPending((list) => [...list, res.attachment]);
       if (res.attachment.preview && ocr) setNotice("OCR: " + res.attachment.preview.slice(0, 160));
-    } catch (exc) { setNotice(String(exc.message || exc)); }
-  };
-  const attachPath = async () => {
-    try {
-      const picked = await api("/api/pick-file", { method: "POST", body: {} });
-      if (picked.path) await attachGiven(picked.path);
     } catch (exc) { setNotice(String(exc.message || exc)); }
   };
   const attachManual = async () => {
@@ -1141,7 +1136,9 @@ function App() {
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }} />
       <div className="composer-bar">
         <div className="composer-left">
-          <button className="icon-pill" onClick={attachPath} title="Прикрепить файл">📎</button>
+          <button className="icon-pill" onClick={() => fileRef.current?.click()} title="Прикрепить файл">📎</button>
+          <input ref={fileRef} className="file-hidden" type="file" multiple
+            onChange={(e) => { const files = [...(e.target.files || [])]; e.target.value = ""; if (files.length) dropFiles(files); }} />
           <button className="icon-pill" onClick={attachManual} title="Ввести путь вручную">путь</button>
           <label className="ocr-toggle"><input type="checkbox" checked={ocr} onChange={(e) => setOcr(e.target.checked)} /> OCR</label>
           <span className="context-label">{context ? `${context.pct}% · ${Math.round(context.used / 1000)}k/${Math.round(context.limit / 1000)}k` : ""}</span>
