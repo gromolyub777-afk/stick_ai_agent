@@ -70,41 +70,10 @@
         <h2 id="title">—</h2>
         <button class="chip" id="project-chip" title="настройки проекта"></button>
       </div>
-      <div class="tb-right">
-        <select id="model-select" class="select" title="модель этого чата"></select>
-        <button class="pill" id="access-pill" hidden></button>
-      </div>
     </header>
 
     <section class="view active" id="view-chat">
       <div id="chat-root" class="chat-root"></div>
-      <div id="thread" class="thread" hidden>
-        <div class="empty" id="empty">
-          <svg class="empty-mark" viewBox="0 0 64 64" aria-hidden="true">
-            <circle cx="32" cy="32" r="6" fill="currentColor" opacity=".9"/>
-            <g fill="none" stroke="currentColor" stroke-width="1.2" opacity=".5">
-              <circle cx="32" cy="32" r="18"/><circle cx="32" cy="32" r="27" stroke-dasharray="2 5"/>
-            </g>
-          </svg>
-          <p data-i18n="empty_hint">Задача, папка, инструменты. Всё лежит на флешке.</p>
-          <div class="suggests" id="suggests"></div>
-        </div>
-      </div>
-      <form class="composer" id="composer" hidden>
-        <textarea id="input" rows="1" placeholder="что делаем?" data-i18n-ph="placeholder"></textarea>
-        <div class="composer-bar">
-          <div class="composer-info">
-            <span class="dot-live" id="live-dot" title="агент готов"></span>
-            <span class="hint" id="composer-hint"></span>
-            <button type="button" class="ctx" id="ctx" hidden></button>
-          </div>
-          <span class="kbd">↵ отправить · ⇧↵ строка</span>
-          <button type="submit" class="send" id="send" title="отправить" aria-label="отправить">
-            <svg class="i-send" viewBox="0 0 24 24"><path d="M4 12h14M12 5l7 7-7 7"/></svg>
-            <svg class="i-stop" viewBox="0 0 24 24"><rect x="7.5" y="7.5" width="9" height="9" rx="1.8"/></svg>
-          </button>
-        </div>
-      </form>
     </section>
 
     <section class="view" id="view-skills">

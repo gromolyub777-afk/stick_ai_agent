@@ -42,7 +42,10 @@ def split_body(text: str) -> str:
     if not text.startswith("---"):
         return text
     end = text.find("\n---", 3)
-    return text[end + 4:] if end != -1 else text
+    if end == -1:
+        return text
+    body = text[end + 4:]
+    return body[1:] if body.startswith("\n") else body
 
 
 def slugify(name: str) -> str:
@@ -93,7 +96,7 @@ def body(name: str) -> str:
     return text[:20000]
 
 
-def index_for_prompt(limit: int = 50) -> str:
+def index_for_prompt(limit: int = 80) -> str:
     rows = db.q("SELECT name, description FROM skills ORDER BY uses DESC, updated_at DESC LIMIT ?", (limit,))
     return "\n".join(f"- {r['name']}: {r['description']}" for r in rows)
 

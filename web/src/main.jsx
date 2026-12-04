@@ -285,20 +285,20 @@ function ChartBlock({ code }) {
       const mid = angle + a / 2;
       const label = <text x={cx + rad * 0.62 * Math.cos(mid)} y={cy + rad * 0.62 * Math.sin(mid)}
         textAnchor="middle" fontSize="11" fill="#fff">{Math.round((v / total) * 100)}%</text>;
-      const node = <g key={i}><path d={d} fill={colors[i % colors.length]} stroke="#fff" strokeWidth="1.5" />{label}</g>;
+      const node = <g key={i}><path d={d} fill={colors[i % colors.length]} className="pie-slice" />{label}</g>;
       angle += a;
       return node;
     })}</g>;
   } else {
     const grid = [0, 0.25, 0.5, 0.75, 1].map((f, i) => {
       const v = min + span * f;
-      return <g key={i}><line x1={L} y1={y(v)} x2={W - R} y2={y(v)} stroke="#e5e7eb" />
-        <text x={L - 8} y={y(v) + 4} textAnchor="end" fontSize="10" fill="#6b7280">{Math.round(v)}</text></g>;
+      return <g key={i}><line x1={L} y1={y(v)} x2={W - R} y2={y(v)} className="grid-line" />
+        <text x={L - 8} y={y(v) + 4} textAnchor="end" fontSize="10" className="grid-label">{Math.round(v)}</text></g>;
     });
     const step = labels.length ? (W - L - R) / labels.length : 0;
     const barW = Math.max(2, step / (series.length + 1));
     body = <g>{grid}{labels.map((label, i) => <text key={"l" + i} x={L + step * (i + 0.5)} y={H - B + 20}
-      textAnchor="middle" fontSize="10" fill="#6b7280">{label.slice(0, 14)}</text>)}
+      textAnchor="middle" fontSize="10" className="grid-label">{label.slice(0, 14)}</text>)}
       {series.map((s, si) => s.values.map((v, i) => {
         if (type === "line") return null;
         const bx = L + step * (i + 0.5) - (series.length * barW) / 2 + si * barW;
@@ -450,7 +450,6 @@ const TOOL_OPTIONS = [
   ["fetch_url", "интернет"], ["sql", "SQL"], ["memory_add", "память+"],
   ["memory_search", "память?"], ["skill_list", "скиллы"], ["skill_read", "читать скилл"],
 ];
-const MODELS = [];
 
 function AgentPanel({ open, agents, project, editing, draftMode, onClose, onSaved, providers }) {
   const blank = { name: "", emoji: "🤖", system_prompt: "", provider: "", model: "",
@@ -1083,6 +1082,18 @@ function App() {
   };
   const railNode = typeof document !== "undefined" ? document.getElementById("agents-rail") : null;
 
+  // без проекта чату не на чем работать — приглашаем создать проект
+  if (!project) {
+    return <div className="chat-shell">
+      <div className="empty-project">
+        <div className="empty-mark">✦</div>
+        <h2>сначала проект</h2>
+        <p>Проект — это папка, в которой агент читает и пишет файлы. Чат живёт внутри проекта.</p>
+        <button className="ghost primary" onClick={() => window.StickShell?.newProject?.()}>+ создать проект</button>
+      </div>
+    </div>;
+  }
+
   return <div className="chat-shell">
     <div className="chat-head">
       <div className="agent-pick">
@@ -1130,7 +1141,7 @@ function App() {
       onDragOver={(e) => { e.preventDefault(); }}
       onDrop={(e) => { e.preventDefault(); if (e.dataTransfer?.files?.length) dropFiles([...e.dataTransfer.files]); }}>
       <Attachments items={pending} onRemove={removePending} />
-      <textarea rows="1" value={text} placeholder="что делаем?"
+      <textarea id="input" rows="1" value={text} placeholder="что делаем?"
         onFocus={() => setDraftFocus(true)} onBlur={() => setDraftFocus(false)}
         onChange={(e) => { setText(e.target.value); e.target.style.height = "auto"; e.target.style.height = Math.min(e.target.scrollHeight, 220) + "px"; }}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }} />

@@ -18,7 +18,7 @@ export default function Mascot({ state = "IDLE", enabled = true, composerRef }) 
     if (!layerEl || !mascotEl) return;
 
     const composer = composerRef?.current || document.querySelector(".composer");
-    const threadEl = document.querySelector(".thread");
+    const threadEl = document.querySelector("#chat-root .thread");
     const input = composer?.querySelector("textarea") || document.querySelector(".composer textarea");
     if (!composer || !threadEl || !input) return;
 

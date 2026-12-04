@@ -24,3 +24,9 @@ web/node_modules/
 
 # виртуальное окружение для start_windows.bat / start_linux.sh
 /venv/
+
+# ==== ЛОКАЛЬНЫЙ МУСОР (копии, бэкапы, артефакты) ====
+/null
+/releases/
+/START.cmd.bak
+/opencode.json

@@ -8,8 +8,10 @@ const S = {
 };
 // мост к React-острову чата; он читает проект/чат и рендерит ленту сам
 window.STICK = { state: S, md, enhance };
-window.StickShell = { refreshRail() { renderChats(); renderProjects(); updateTopbar(); },
-  refreshChats() { return refreshChats(); } };
+window.StickShell = {
+  refreshRail() { renderChats(); renderProjects(); updateTopbar(); },
+  newProject() { projectModal(null); },
+};
 
 /* ---------- api ---------- */
 async function api(path, opts = {}) {
@@ -248,6 +250,7 @@ function renderChats() {
 
 async function selectProject(id) {
   S.project = S.boot.projects.find((p) => p.id === id) || null;
+  if (!S.project) localStorage.removeItem('stick.project');
   S.chat = null;
   renderProjects(); renderChats();
   updateTopbar();
@@ -272,113 +275,6 @@ async function openChat(id) {
   window.StickChat?.open(chat, S.project);
 }
 
-/* ---------- server state sync ----------
-   Раньше опрос включался только если при открытии чата уже шла генерация.
-   Если её запускали из другой вкладки/клиента, лента оставалась старой до F5.
-   Теперь чат опрашивается всегда, пока открыт: new last_id -> перечитать. */
-let watchTimer = 0;
-let activeCheck = null;
-async function watchRun(id) {
-  clearInterval(watchTimer); watchTimer = 0;
-  const hint = $('#composer-hint');
-  let sawRunning = false;
-
-  const setRunning = (on) => {
-    if (on && !sawRunning) {
-      sawRunning = true;
-      if (hint && !hint.dataset.base) {
-        hint.dataset.base = hint.textContent;
-        hint.textContent = t('generating', 'генерация уже идёт — жду результат…');
-      }
-      if (!S.ctrl) setBusy(true);
-    } else if (!on && sawRunning) {
-      if (hint && hint.dataset.base) {
-        hint.textContent = hint.dataset.base;
-        delete hint.dataset.base;
-      }
-      if (!S.ctrl) setBusy(false);
-    }
-  };
-
-  const check = async () => {
-    // локальная генерация сама управляет кнопкой и статусом — не мешаем ей
-    if (S.ctrl || !S.chat || S.chat.id !== id) {
-      clearInterval(watchTimer); watchTimer = 0;
-      if (activeCheck === check) activeCheck = null;
-      return false;
-    }
-    let st;
-    try { st = await api(`/api/chats/${id}/state`); } catch { return true; }
-    if (S.ctrl || !S.chat || S.chat.id !== id) return false;
-    setRunning(!!st.running);
-    if ((st.last_id || 0) === (S.rowKey || 0)) return true;
-    const rows = await api(`/api/chats/${id}/messages`);
-    if (S.ctrl || !S.chat || S.chat.id !== id) return false;
-    S.rowKey = rows.length ? rows[rows.length - 1].id : 0;
-    S.messages = groupMessages(rows);
-    renderThread({ preserveScroll: true });
-    refreshContext();
-    return true;
-  };
-  activeCheck = check;
-  await check();
-  if (S.chat?.id === id && !S.ctrl) watchTimer = setInterval(check, 3000);
-}
-
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && activeCheck) activeCheck();
-});
-window.addEventListener('focus', () => { if (activeCheck) activeCheck(); });
-
-/* ---------- контекст: сколько занято и сжатие ---------- */
-function fmtTok(n) {
-  if (!n) return '0';
-  if (n >= 100000) return Math.round(n / 1000) + 'k';
-  if (n >= 1000) return (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k';
-  return String(n);
-}
-
-function renderContext(st) {
-  const el = $('#ctx');
-  if (!el) return;
-  if (!st || !st.limit) { el.hidden = true; return; }
-  el.hidden = false;
-  el.classList.toggle('warn', st.pct >= 70 && st.pct < 90);
-  el.classList.toggle('danger', st.pct >= 90);
-  el.classList.toggle('working', !!st.working);
-  el.textContent = st.working
-    ? t('ctx_working', 'сжимаю контекст…')
-    : `${st.pct}% · ${fmtTok(st.used)}/${fmtTok(st.limit)}`;
-  el.title = st.working ? t('ctx_working', 'сжимаю контекст…')
-    : `${t('context', 'контекст')}: ${st.used} / ${st.limit} ${t('tokens', 'токенов')}`
-      + ` · ${st.messages} ${t('messages_short', 'сообщ.')}`
-      + (st.summary_chars ? `\n${t('ctx_summary', 'старая часть сжата в конспект')}: ${st.summary_chars} ${t('chars', 'симв.')}` : '')
-      + `\n${t('ctx_click', 'нажми, чтобы сжать историю')}`;
-}
-
-async function refreshContext() {
-  const el = $('#ctx');
-  if (!S.chat) { if (el) el.hidden = true; return; }
-  try { renderContext(await api(`/api/chats/${S.chat.id}/context`)); }
-  catch (err) { if (el) el.hidden = true; }
-}
-
-async function compressContext() {
-  if (!S.chat || S.busy) return;
-  const el = $('#ctx');
-  if (el) { el.classList.add('working'); el.textContent = t('ctx_working', 'сжимаю контекст…'); }
-  try {
-    const res = await api(`/api/chats/${S.chat.id}/compress`, { method: 'POST', body: {} });
-    renderContext(res);
-    $('#composer-hint').textContent = res.noop
-      ? t('ctx_nothing', 'сжимать нечего: в этом чате ещё мало сообщений')
-      : t('ctx_done', 'контекст сжат: старые реплики заменены конспектом');
-  } catch (err) {
-    $('#composer-hint').textContent = String(err.message || err).slice(0, 160);
-    refreshContext();
-  }
-}
-
 function updateTopbar() {
   $('#title').textContent = S.chat?.title || S.project?.name || '—';
   const chip = $('#project-chip');
@@ -386,580 +282,7 @@ function updateTopbar() {
   const parts = folder.split(/[\\/]/).filter(Boolean);
   chip.textContent = folder ? (parts.length > 2 ? '…\\' + parts.slice(-2).join('\\') : folder) : 'папка не задана';
   chip.title = folder;
-  const acc = $('#access-pill');
-  if (S.project) {
-    acc.hidden = false;
-    acc.textContent = S.project.full_access ? t('full_access', 'полный доступ') : t('read_only', 'только чтение');
-    acc.classList.toggle('on', !!S.project.full_access);
-    acc.onclick = async () => {
-      const value = !S.project.full_access;
-      if (value && !confirm(t('confirm_full', 'Полный доступ разрешит агенту писать файлы и выполнять команды. Включить?'))) return;
-      S.project = await api('/api/projects/' + S.project.id, { method: 'PATCH', body: { full_access: value } });
-      const row = S.boot.projects.find((p) => p.id === S.project.id);
-      if (row) row.full_access = S.project.full_access;
-      renderProjects(); updateTopbar();
-    };
-  }
-  renderModelSelect();
-  hostHint(S.chat?.provider || S.boot.settings?.default_provider || '—',
-           S.chat?.model || S.boot.settings?.default_model || '');
-}
-
-function hostHint(prov, model) {
-  const hint = $('#composer-hint');
-  if (!hint) return;
-  const tools = S.boot.tools || 0;
-  const acc = S.project?.full_access ? t('full_access', 'полный доступ') : t('read_only', 'только чтение');
-  hint.textContent = [prov, model, tools ? tools + ' ' + t('tools', 'инстр.') : null, acc].filter(Boolean).join(' · ');
-  hint.title = hint.textContent;
-}
-
-function renderModelSelect() {
-  const sel = $('#model-select');
-  sel.innerHTML = '';
-  const currentProvider = S.chat?.provider || S.boot.settings.default_provider || 'deepseek';
-  const currentModel = S.chat?.model || '';
-  for (const p of S.providers) {
-    const group = document.createElement('optgroup');
-    group.label = p.label || p.name;
-    const models = [...new Set([p.model_default, ...(S.models[p.name] || [])].filter(Boolean))];
-    for (const m of models) {
-      const opt = document.createElement('option');
-      opt.value = `${p.name}|${m}`;
-      opt.textContent = m;
-      if (p.name === currentProvider && m === currentModel) opt.selected = true;
-      group.appendChild(opt);
-    }
-    sel.appendChild(group);
-  }
-  const custom = document.createElement('optgroup');
-  custom.label = 'другая модель';
-  const opt = document.createElement('option');
-  opt.value = '__custom__';
-  opt.textContent = 'ввести имя…';
-  custom.appendChild(opt);
-  sel.appendChild(custom);
-  if (!currentModel) {
-    const def = S.providers.find((p) => p.name === currentProvider);
-    if (def) sel.value = `${currentProvider}|${def.model_default}`;
-  }
-  sel.onchange = async () => {
-    if (sel.value === '__custom__') {
-      const name = prompt('provider|model', `${currentProvider}|`);
-      if (!name || !name.includes('|')) { renderModelSelect(); return; }
-      const [provider, ...rest] = name.split('|');
-      const model = rest.join('|');
-      await saveChatModel(provider, model);
-      return;
-    }
-    const [provider, model] = sel.value.split('|');
-    await saveChatModel(provider, model);
-  };
-}
-
-async function saveChatModel(provider, model) {
-  if (!S.chat) return;
-  S.chat = await api('/api/chats/' + S.chat.id, { method: 'PATCH', body: { provider, model } });
-  const row = S.boot.chats.find((c) => c.id === S.chat.id);
-  if (row) { row.provider = provider; row.model = model; }
-  renderModelSelect();
-}
-
-const IMG_RE = /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i;
-
-function groupMessages(rows) {
-  const turns = [];
-  let cur = null;
-  for (const row of rows) {
-    if (row.role === 'user') {
-      cur = null;
-      turns.push({ role: 'user', content: row.content || '', id: row.id });
-      continue;
-    }
-    if (!cur) {
-      cur = { role: 'assistant', parts: [], content: '', reasoning: '', tin: 0, tout: 0 };
-      turns.push(cur);
-    }
-    if (row.role === 'assistant') {
-      if (row.reasoning) cur.reasoning += (cur.reasoning ? '\n' : '') + row.reasoning;
-      cur.tin += row.tin || 0;
-      cur.tout += row.tout || 0;
-      if ((row.content || '').trim()) cur.parts.push({ type: 'text', text: row.content });
-      let calls = [];
-      try { calls = JSON.parse(row.tools || '[]'); } catch { calls = []; }
-      if (Array.isArray(calls)) {
-        for (const c of calls) {
-          cur.parts.push({ type: 'tool', id: c.id || '', name: c.function?.name || 'tool',
-            args: c.function?.arguments || '', result: '' });
-        }
-      }
-    } else if (row.role === 'tool') {
-      let meta = {};
-      try { meta = JSON.parse(row.tools || '{}'); } catch { meta = {}; }
-      const cid = meta.tool_call_id || '';
-      let part = null;
-      for (let i = cur.parts.length - 1; i >= 0; i -= 1) {
-        const p = cur.parts[i];
-        if (p.type === 'tool' && (p.id === cid || (!p.result && p.name === meta.name))) { part = p; break; }
-      }
-      if (!part) {
-        part = { type: 'tool', id: cid, name: meta.name || 'tool', args: '', result: '' };
-        cur.parts.push(part);
-      }
-      part.result = row.content || '';
-    }
-  }
-  return turns;
-}
-
-function imageFromResult(result) {
-  const text = String(result || '').trim();
-  if (!text.startsWith('{') && !text.startsWith('[')) return '';
-  let data;
-  try { data = JSON.parse(text); } catch { return ''; }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return '';
-  for (const key of ['saved', 'path', 'file', 'url', 'image', 'src']) {
-    const val = data[key];
-    if (typeof val === 'string' && IMG_RE.test(val.trim())) return val.trim();
-  }
-  return '';
-}
-
-function toolNode(part) {
-  const d = document.createElement('details');
-  d.className = 'tool';
-  const result = part.result || '';
-  d.open = !!result && result.length <= 420;
-  const summary = document.createElement('summary');
-  const icon = document.createElement('span');
-  icon.className = 'tool-icon';
-  icon.textContent = result ? '✓' : '…';
-  const name = document.createElement('b');
-  name.textContent = part.name || 'tool';
-  const args = document.createElement('span');
-  args.className = 'tool-hint';
-  args.textContent = (part.args || '').slice(0, 120);
-  summary.append(icon, name, args);
-  d.appendChild(summary);
-  const box = document.createElement('div');
-  box.className = 'tool-body';
-  if (part.args) {
-    const a = document.createElement('pre');
-    a.className = 'tool-args';
-    a.textContent = part.args;
-    box.appendChild(a);
-  }
-  if (result) {
-    const img = imageFromResult(result);
-    if (img) {
-      const url = /^https?:\/\//i.test(img) ? img : '/api/file?path=' + encodeURIComponent(img);
-      const link = document.createElement('a');
-      link.className = 'img-link';
-      link.href = url;
-      link.target = '_blank';
-      link.rel = 'noreferrer';
-      const im = document.createElement('img');
-      im.className = 'msg-img';
-      im.src = url;
-      im.alt = part.name || 'файл';
-      im.loading = 'lazy';
-      link.appendChild(im);
-      box.appendChild(link);
-    }
-    const pre = document.createElement('pre');
-    pre.textContent = result;
-    box.appendChild(pre);
-  }
-  d.appendChild(box);
-  return d;
-}
-
-function msgNode(m) {
-  const el = document.createElement('article');
-  el.className = 'msg ' + m.role;
-  const label = m.role === 'user' ? t('you', 'вы') : (S.boot.settings.agent_name || 'стик');
-  const head = document.createElement('div');
-  head.className = 'msg-head';
-  head.textContent = label;
-  if (m.role === 'assistant' && (m.tin || m.tout)) {
-    const meta = document.createElement('span');
-    meta.className = 'msg-usage';
-    meta.textContent = `${m.tin || 0}→${m.tout || 0}`;
-    head.appendChild(meta);
-  }
-  el.appendChild(head);
-
-  if (m.role === 'user') {
-    const body = document.createElement('div');
-    body.className = 'msg-body';
-    body.innerHTML = md(m.content || '');
-    el.appendChild(body);
-    return el;
-  }
-
-  const body = document.createElement('div');
-  body.className = 'msg-body';
-  if (m.reasoning) {
-    const r = document.createElement('details');
-    r.className = 'reasoning';
-    const sum = document.createElement('summary');
-    sum.textContent = t('reasoning', 'рассуждение');
-    const pre = document.createElement('pre');
-    pre.textContent = m.reasoning.slice(0, 60000);
-    r.append(sum, pre);
-    body.appendChild(r);
-  }
-  const parts = m.parts || (m.content ? [{ type: 'text', text: m.content }] : []);
-  for (const part of parts) {
-    if (part.type === 'tool') {
-      body.appendChild(toolNode(part));
-    } else if (part.text) {
-      const div = document.createElement('div');
-      div.className = 'md-part';
-      div.innerHTML = md(part.text);
-      body.appendChild(div);
-    }
-  }
-  el.appendChild(body);
-  enhance(body);
-  return el;
-}
-
-function renderThread(opts = {}) {
-  const thread = $('#thread');
-  // если человек читает старые сообщения, обновление не должно дёргать его вниз
-  const near = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 140;
-  thread.innerHTML = '';
-  if (!S.messages.length) {
-    thread.appendChild(buildEmpty());
-    return;
-  }
-  for (const m of S.messages) thread.appendChild(msgNode(m));
-  if (!opts.preserveScroll || near) thread.scrollTop = thread.scrollHeight;
-}
-
-function buildEmpty() {
-  const d = document.createElement('div');
-  d.className = 'empty';
-  d.innerHTML = `<svg class="empty-mark" viewBox="0 0 64 64"><circle cx="32" cy="32" r="6" fill="currentColor" opacity=".9"/><g fill="none" stroke="currentColor" stroke-width="1.2" opacity=".5"><circle cx="32" cy="32" r="18"/><circle cx="32" cy="32" r="27" stroke-dasharray="2 5"/></g></svg>
-    <p></p><div class="suggests" id="suggests"></div>`;
-  d.querySelector('p').textContent = t('empty_hint', 'Задача, папка, инструменты. Всё лежит на флешке.');
-  const box = d.querySelector('#suggests');
-  if (box) {
-    const items = [
-      ['что умеешь', t('sug1', 'что ты умеешь и что лежит в папке проекта')],
-      ['скилл', t('sug2', 'сделай из этой задачи скилл')],
-      ['память', t('sug3', 'запомни, что я живу в UTC+3 и пишу по-русски')],
-    ];
-    for (const [tag, text] of items) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'suggest';
-      b.innerHTML = '<span class="n"></span><span></span>';
-      b.children[0].textContent = tag;
-      b.children[1].textContent = text;
-      b.onclick = () => {
-        const input = $('#input');
-        input.value = text;
-        input.focus();
-        input.dispatchEvent(new Event('input'));
-      };
-      box.appendChild(b);
-    }
-  }
-  return d;
-}
-
-/* ---------- streaming ---------- */
-function setBusy(on) {
-  S.busy = on;
-  S.stopping = false;
-  const btn = $('#send');
-  if (!btn) return;
-  // кнопка никогда не остаётся «мёртвой»: во время генерации она превращается в «стоп»
-  btn.disabled = false;
-  btn.classList.toggle('stop', on);
-  if (!on) btn.classList.remove('stopping');
-  btn.title = on ? t('stop', 'остановить генерацию') : t('send', 'отправить');
-  btn.setAttribute('aria-label', btn.title);
-  const dot = $('#live-dot');
-  if (dot) dot.classList.toggle('on', on);
-}
-
-async function stopGeneration() {
-  if (!S.busy || S.stopping) return;
-  S.stopping = true;
-  const btn = $('#send');
-  if (btn) btn.classList.add('stopping');
-  try {
-    if (S.chat) await api(`/api/chats/${S.chat.id}/stop`, { method: 'POST', body: {} });
-  } catch (err) { /* ход мог уже закончиться сам */ }
-  try { S.ctrl?.abort(); } catch (err) {}
-}
-
-async function send() {
-  const input = $('#input');
-  const text = input.value.trim();
-  if (!text || S.busy) return;
-  if (!S.chat) {
-    if (!S.project) return;
-    const chat = await api('/api/chats', { method: 'POST', body: { project_id: S.project.id } });
-    S.boot.chats.unshift(chat);
-    S.chat = chat;
-    S.messages = [];
-    S.rowKey = 0;
-    renderChats();
-  }
-  const chatId = S.chat.id;
-  const sameChat = () => S.chat?.id === chatId;
-  S.busy = true;
-  clearInterval(watchTimer); watchTimer = 0;
-  activeCheck = null;
-  setBusy(true);
-  input.value = '';
-  autosize(input);
-  $('#empty')?.remove();
-  const userMsg = { role: 'user', content: text };
-  S.messages.push(userMsg);
-  $('#thread').appendChild(msgNode(userMsg));
-  const art = document.createElement('article');
-  art.className = 'msg assistant';
-  art.innerHTML = `<div class="msg-head">${esc(S.boot.settings.agent_name || 'стик')}</div>
-    <div class="msg-status"></div><div class="msg-body"></div>`;
-  $('#thread').appendChild(art);
-  const body = art.querySelector('.msg-body');
-  const statusEl = art.querySelector('.msg-status');
-  const toolsEl = document.createElement('div');
-  toolsEl.className = 'msg-tools';
-  body.append(toolsEl);
-  const textEl = document.createElement('div');
-  textEl.className = 'md-part';
-  body.prepend(textEl);
-  const setStatus = (txt) => { if (statusEl) statusEl.textContent = txt || ''; };
-  let buffer = '', reasonBuf = '', frame = 0, reasonEl = null, sentAny = false;
-
-  const atBottom = () => {
-    const t = $('#thread');
-    return !t || (t.scrollHeight - t.scrollTop - t.clientHeight) < 140;
-  };
-  const paint = () => {
-    frame = 0;
-    const stick = atBottom();
-    if (reasonEl) {
-      const pre = reasonEl.querySelector('pre');
-      if (pre) pre.textContent = reasonBuf.slice(0, 60000);
-    }
-    textEl.innerHTML = md(buffer) + (S.busy ? '<span class="cursor"></span>' : '');
-    enhance(textEl);
-    const t = $('#thread');
-    if (stick && t) t.scrollTop = t.scrollHeight;
-  };
-  const schedule = () => { if (!frame) frame = requestAnimationFrame(paint); };
-
-  let ctrl = null, watchdog = 0, lastEvent = Date.now(), rejected = false;
-  try {
-    ctrl = new AbortController();
-    S.ctrl = ctrl;
-    // сервер замолчал надолго (модель повисла) — снимаем блокировку, чтобы кнопка не залипла
-    watchdog = setInterval(() => {
-      if (Date.now() - lastEvent > 180000) {
-        lastEvent = Date.now();
-        ctrl.abort();
-      }
-    }, 15000);
-    const res = await fetch(`/api/chats/${chatId}/send`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }), signal: ctrl.signal,
-    });
-    if (!res.ok) {
-      let msg = (await res.text()).slice(0, 300);
-      try { msg = JSON.parse(msg).error || msg; } catch { /* plain text */ }
-      if (res.status === 409) {
-        rejected = true;
-        msg = t('already_running', 'в этом чате уже идёт генерация — дождитесь ответа');
-      }
-      throw new Error(msg);
-    }
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      lastEvent = Date.now();
-      buf += dec.decode(value, { stream: true });
-      let idx;
-      while ((idx = buf.indexOf('\n\n')) >= 0) {
-        const chunk = buf.slice(0, idx);
-        buf = buf.slice(idx + 2);
-        let ev = 'message', data = '';
-        for (const line of chunk.split('\n')) {
-          if (line.startsWith('event:')) ev = line.slice(6).trim();
-          else if (line.startsWith('data:')) data += line.slice(5).trim();
-        }
-        if (!data) continue;
-        let payload = {};
-        try { payload = JSON.parse(data); } catch { continue; }
-        if (ev === 'step') {
-          setStatus(t('thinking', 'думаю…'));
-        } else if (ev === 'delta') {
-          sentAny = true;
-          if (payload.kind === 'reasoning') {
-            reasonBuf += payload.text;
-            if (!reasonEl) {
-              reasonEl = document.createElement('details');
-              reasonEl.className = 'reasoning';
-              const sum = document.createElement('summary');
-              sum.textContent = t('reasoning', 'рассуждение');
-              reasonEl.append(sum, document.createElement('pre'));
-              body.prepend(reasonEl);
-            }
-            setStatus(t('reasoning_status', 'рассуждаю…'));
-          } else {
-            buffer += payload.text;
-          }
-          schedule();
-        } else if (ev === 'tool_start') {
-          const part = { type: 'tool', name: payload.name, args: payload.args || '', result: '' };
-          const d = toolNode(part);
-          d.open = false;
-          toolsEl.appendChild(d);
-          setStatus(`${t('calling', 'вызываю')} ${payload.name}…`);
-          if (atBottom()) $('#thread').scrollTop = $('#thread').scrollHeight;
-          paint();
-        } else if (ev === 'tool_result') {
-          const last = toolsEl.lastElementChild;
-          if (last) {
-            const box = last.querySelector('.tool-body');
-            if (box) {
-              const pre = document.createElement('pre');
-              pre.textContent = payload.result || '';
-              const img = imageFromResult(payload.result || '');
-              if (img) {
-                const url = /^https?:\/\//i.test(img) ? img : '/api/file?path=' + encodeURIComponent(img);
-                const link = document.createElement('a');
-                link.className = 'img-link'; link.href = url; link.target = '_blank'; link.rel = 'noreferrer';
-                const im = document.createElement('img');
-                im.className = 'msg-img'; im.src = url; im.alt = payload.name || ''; im.loading = 'lazy';
-                link.appendChild(im);
-                box.prepend(link);
-              }
-              box.appendChild(pre);
-            }
-            const icon = last.querySelector('.tool-icon');
-            if (icon) icon.textContent = '✓';
-          }
-          const box = toolsEl.lastElementChild;
-          if (box && (payload.result || '').length <= 420) box.open = true;
-          setStatus(t('thinking', 'думаю…'));
-          if (atBottom()) $('#thread').scrollTop = $('#thread').scrollHeight;
-        } else if (ev === 'done') {
-          S.busy = false;
-          setStatus('');
-          paint();
-          if (sameChat()) S.messages.push({ role: 'assistant', content: buffer, reasoning: reasonBuf,
-            parts: [{ type: 'text', text: buffer }], tin: payload.usage?.prompt_tokens || 0,
-            tout: payload.usage?.completion_tokens || 0 });
-          if (payload.usage) {
-            const meta = art.querySelector('.msg-head');
-            const span = document.createElement('span');
-            span.className = 'msg-usage';
-            span.textContent = `${payload.usage.prompt_tokens || 0}→${payload.usage.completion_tokens || 0} · ${payload.ms || 0}ms`;
-            meta.appendChild(span);
-          }
-          if (sameChat()) refreshContext();
-        } else if (ev === 'context') {
-          renderContext(payload);
-        } else if (ev === 'stopped') {
-          S.busy = false;
-          buffer = buffer || (payload.text || '');
-          setStatus('');
-          paint();
-          if (sameChat() && S.messages[S.messages.length - 1]?.role !== 'assistant') {
-            S.messages.push({ role: 'assistant', content: buffer, reasoning: reasonBuf,
-              parts: [{ type: 'text', text: buffer }] });
-          }
-        } else if (ev === 'error') {
-          setStatus('');
-          textEl.innerHTML = `<p style="color:#d97a6e">${esc(payload.message || 'ошибка')}</p>`;
-        } else if (ev === 'repeat_hint') {
-          $('#composer-hint').textContent = t('repeat_hint', `похожая задача уже была (совпадение ${Math.round((payload.similarity || 0) * 100)}%)`);
-        } else if (ev === 'skill_offer') {
-          art.appendChild(offerNode(payload));
-        }
-      }
-    }
-    if (!buffer && !textEl.textContent.trim()) textEl.innerHTML = '<p class="hint">(пустой ответ)</p>';
-    await refreshChats();
-    const row = S.boot.chats.find((c) => c.id === S.chat.id);
-    if (row) $('#title').textContent = row.title;
-  } catch (err) {
-    if (rejected) {
-      // сервер отказал: локальная реплика не сохранена — перечитываем историю,
-      // чтобы в ленте не осталось фантомного сообщения и второго пузыря
-      setStatus('');
-      S.ctrl = null;
-      setBusy(false);
-      try {
-        if (sameChat()) {
-          const rows = await api(`/api/chats/${chatId}/messages`);
-          S.rowKey = rows.length ? rows[rows.length - 1].id : 0;
-          S.messages = groupMessages(rows);
-          renderThread({ preserveScroll: true });
-          refreshContext();
-          watchRun(chatId);
-        }
-      } catch { /* чат могли закрыть */ }
-    } else if (S.stopping || err.name === 'AbortError') {
-      buffer = buffer || '';
-      setStatus('');
-      paint();
-      textEl.insertAdjacentHTML('beforeend', '<p class="hint">⏹ остановлено</p>');
-      if (buffer && sameChat() && S.messages[S.messages.length - 1]?.role !== 'assistant') {
-        S.messages.push({ role: 'assistant', content: buffer, parts: [{ type: 'text', text: buffer }] });
-      }
-    } else {
-      setStatus('');
-      textEl.innerHTML = `<p style="color:#d97a6e">${esc(String(err.message || err))}</p>`;
-    }
-  } finally {
-    clearInterval(watchdog);
-    S.ctrl = null;
-    if (!rejected) setBusy(false);
-    // offerNode живёт только в DOM; перечитывание истории сразу его снесёт
-    if (!rejected && sameChat() && !art.querySelector('.offer')) watchRun(chatId);
-    input.focus();
-    if (reasonEl) reasonEl.open = false;
-  }
-}
-
-function offerNode(payload) {
-  const d = document.createElement('div');
-  d.className = 'offer';
-  d.innerHTML = `<h5></h5><p></p><pre></pre>
-    <div class="row"><button class="ghost primary" data-a="1"></button><button class="ghost" data-a="0"></button></div>`;
-  d.querySelector('h5').textContent = t('skill_offer', 'Похоже на повторяемую задачу');
-  d.querySelector('p').textContent = payload.description || payload.name || '';
-  d.querySelector('pre').textContent = (payload.preview || '').slice(0, 800);
-  const [yes, no] = d.querySelectorAll('button');
-  yes.textContent = t('save_skill', 'сохранить скилл');
-  no.textContent = t('later', 'не сейчас');
-  yes.onclick = async () => {
-    await api(`/api/proposals/${payload.id}/accept`, { method: 'POST', body: {} });
-    d.innerHTML = `<p class="hint">${esc(t('saved', 'скилл сохранён'))}</p>`;
-    await refreshBoot();
-  };
-  no.onclick = async () => {
-    await api(`/api/proposals/${payload.id}/reject`, { method: 'POST', body: {} });
-    d.remove();
-  };
-  return d;
-}
-
-async function refreshChats() {
-  const chats = await api('/api/chats?project=' + encodeURIComponent(S.project?.id || ''));
-  S.boot.chats = [...chats, ...S.boot.chats.filter((c) => c.project_id !== S.project?.id)];
-  renderChats();
+  // «полный доступ» и модель — в шапке React-чата; топбар показывает только имя и папку
 }
 
 /* ---------- views ---------- */
@@ -1042,7 +365,7 @@ async function loadLogs() {
       } catch { /* keep */ }
     }
     row.innerHTML = `<span class="t">${esc((r.ts || '').slice(11))}</span><span class="l ${esc(r.level)}">${esc(r.level)}</span>
-      <span class="e">${esc(r.event)}</span><span class="p">${esc(payload).slice(0, mode === 'json' ? 4000 : 400)}</span>`;
+      <span class="e">${esc(r.event)}</span><span class="p">${esc(payload.slice(0, mode === 'json' ? 4000 : 400))}</span>`;
     box.appendChild(row);
   }
   if ($('#log-live').checked) {
@@ -1136,7 +459,6 @@ async function refreshBoot() {
   S.boot = boot;
   S.providers = boot.providers;
   for (const p of S.providers) {
-    if (p.models && p.models.length) S.models[p.name] = p.models;
   }
 }
 
@@ -1213,7 +535,8 @@ function projectModal(p = null) {
         } else {
           S.project = null; S.chat = null; S.messages = [];
           localStorage.removeItem('stick.project');
-          renderProjects(); renderChats(); renderThread(); updateTopbar();
+          renderProjects(); renderChats(); updateTopbar();
+  window.StickChat?.open(S.chat, S.project);
           window.StickChat?.open(null, null);
         }
       } else {
@@ -1247,7 +570,7 @@ function chatMenu(c, anchor) {
     await api('/api/chats/' + c.id, { method: 'PATCH', body: { archived: 1 } });
     S.boot.chats = S.boot.chats.filter((x) => x.id !== c.id);
     if (S.chat?.id === c.id) {
-      S.chat = null; renderThread();
+      S.chat = null; window.StickChat?.open(null, S.project);
       window.StickChat?.open(null, S.project);
     }
     renderChats(); $('#title').textContent = S.project?.name || '-';
@@ -1258,7 +581,7 @@ function chatMenu(c, anchor) {
     await api('/api/chats/' + c.id, { method: 'DELETE' });
     S.boot.chats = S.boot.chats.filter((x) => x.id !== c.id);
     if (S.chat?.id === c.id) {
-      S.chat = null; S.messages = []; renderThread();
+      S.chat = null; window.StickChat?.open(null, S.project);
       window.StickChat?.open(null, S.project);
     }
     renderChats(); closeModal();
@@ -1289,26 +612,8 @@ function langGuide() {
   form.querySelectorAll('[data-i]').forEach((b) => { b.type = 'button'; });
 }
 
-/* ---------- composer ---------- */
-function autosize(el) {
-  el.style.height = 'auto';
-  el.style.height = Math.min(el.scrollHeight, 220) + 'px';
-}
-
 /* ---------- wiring ---------- */
 function wire() {
-  $('#composer').onsubmit = (e) => {
-    e.preventDefault();
-    if (S.busy) { stopGeneration(); return; }
-    send();
-  };
-  $('#input').oninput = (e) => autosize(e.target);
-  setBusy(false);   // кнопка не должна остаться «мёртвой» после аварийного хода прошлой сессии
-  const ctxBtn = $('#ctx');
-  if (ctxBtn) ctxBtn.onclick = () => compressContext();
-  $('#input').onkeydown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
-  };
   $('#add-project').onclick = () => projectModal(null);
   $('#add-chat').onclick = async () => {
     if (!S.project) return;
@@ -1410,7 +715,6 @@ function wire() {
   };
   $('#modal').onclick = (e) => { if (e.target.id === 'modal') closeModal(); };
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
-  window.addEventListener('beforeunload', () => { if (S.busy) return undefined; return undefined; });
 }
 
 /* ---------- boot ---------- */
@@ -1429,31 +733,19 @@ async function boot() {
   $('#ver').textContent = 'v' + S.boot.version;
   renderProjects();
 
-  for (const p of S.providers) {
-    if (p.models && p.models.length) S.models[p.name] = p.models.slice();
-  }
-
-  for (const p of S.providers) {
-    if (!p.enabled) continue;
-    api(`/api/providers/${p.name}/models`).then((r) => {
-      if (!r.models || !r.models.length) return;
-      const live = r.models.filter((m) => !/embedding|embed|rerank/i.test(m));
-      S.models[p.name] = [...new Set([...(S.models[p.name] || []), ...live])].slice(0, 60);
-      renderModelSelect();
-    }).catch(() => {});
-  }
+  // списки моделей чата подтягивает сам React-чат (/api/providers/*/models)
 
   const lastProject = localStorage.getItem('stick.project') || S.boot.projects[0]?.id;
   if (lastProject) await selectProject(lastProject);
   const lastView = localStorage.getItem('stick.view');
-  if (lastView && lastView !== 'chat') openView(lastView);
   openView(lastView || 'chat');
 }
 
 // картинка не нашлась (404) — показываем пометку вместо битой иконки
 document.addEventListener('error', (e) => {
   const img = e.target;
-  if (!img || !img.classList || !img.classList.contains('msg-img')) return;
+  if (!img || !img.classList) return;
+  if (!img.classList.contains('msg-img') && !img.classList.contains('msg-image')) return;
   const box = document.createElement('span');
   box.className = 'img-miss';
   box.textContent = 'файл не найден: ' + (img.getAttribute('alt') || '');

@@ -115,15 +115,16 @@ class Handler(BaseHTTPRequestHandler):
                 return False
         if self.command in ("POST", "PATCH", "PUT") and not self.path.startswith("/api/upload"):
             ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-            if ctype not in ("application/json", "multipart/form-data"):
-                self.send_json({"error": "нужен application/json"}, 415)
-                return False
             try:
-                if int(self.headers.get("Content-Length") or 0) > self.MAX_BODY:
-                    self.send_json({"error": "слишком большое тело"}, 413)
-                    return False
+                length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 self.send_json({"error": "неверный Content-Length"}, 400)
+                return False
+            if length > self.MAX_BODY:
+                self.send_json({"error": "слишком большое тело"}, 413)
+                return False
+            if length and ctype not in ("application/json", "multipart/form-data"):
+                self.send_json({"error": "нужен application/json"}, 415)
                 return False
         return True
 

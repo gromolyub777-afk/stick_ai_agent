@@ -372,3 +372,16 @@
 .switch.on{background:var(--accent);border-color:var(--accent)}
 .switch.on i{transform:translateX(15px);background:var(--on-accent)}
 .switch:disabled{opacity:.4;cursor:not-allowed}
+
+/* графики: сетка и подписи следуют теме */
+.chart-card .grid-line{stroke:var(--line)}
+.chart-card .grid-label{fill:var(--faint)}
+.chart-card .pie-slice{stroke:var(--panel);stroke-width:1.5}
+.chart-card .pie-label{fill:#fff}
+
+/* пустое состояние без проекта */
+.empty-project{margin:auto;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;color:var(--dim)}
+.empty-project .empty-mark{width:54px;height:54px;border:1px solid var(--line);border-radius:50%;
+  display:grid;place-items:center;color:var(--accent);font-size:22px;background:var(--panel)}
+.empty-project h2{margin:0;font:600 clamp(24px,3vw,34px)/1.15 var(--ui);letter-spacing:-.03em;color:var(--text)}
+.empty-project p{margin:0 0 8px;max-width:44ch;font-size:13px;color:var(--faint)}

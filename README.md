@@ -1,8 +1,8 @@
 # стик
 
-> Портативная однопользовательская агентная оболочка, которая целиком живёт на флешке: встроенный Python, локальная SQLite-память с полнотекстовым поиском, скиллы в формате Hermes SKILL.md, собственный портативный Chromium и ванильный фронтенд без сборки.
+> Портативная однопользовательская агентная оболочка, которая целиком живёт на флешке: встроенный Python, локальная SQLite-память с полнотекстовым поиском, скиллы в формате Hermes SKILL.md, собственный портативный Chromium и фронтенд без dev-сервера: ванильная оболочка + готовый React-чат.
 
-![Windows](https://img.shields.io/badge/Windows-portable-0078D6) ![Python](https://img.shields.io/badge/Python-3.12-3776AB) ![Chromium](https://img.shields.io/badge/Chromium-158-4285F4) ![SQLite](https://img.shields.io/badge/SQLite-FTS5-003B57) ![frontend](https://img.shields.io/badge/frontend-no_build-FFB13B)
+![Windows](https://img.shields.io/badge/Windows-portable-0078D6) ![Python](https://img.shields.io/badge/Python-3.12-3776AB) ![Chromium](https://img.shields.io/badge/Chromium-158-4285F4) ![SQLite](https://img.shields.io/badge/SQLite-FTS5-003B57) ![frontend](https://img.shields.io/badge/frontend-vanilla%2Breact-FFB13B)
 
 > **⚠️ Исключительно для домашнего / личного использования.** Проект собран под одного пользователя на собственной машине: здесь нет системы логинов, шифрования и защиты от «выдёргивания флешки». Не используй на чужих или многопользовательских машинах.
 
@@ -77,13 +77,25 @@ app/               # сервер и агент (чистая стандартн
   skills.py        # скиллы (Hermes SKILL.md)
   memory.py        # память (FTS5)
   db.py, proc.py   # база, запуск gpt2giga
-  static/          # ванильный фронт (HTML/CSS/JS + шрифты)
+  static/          # фронт: ванильная оболочка + собранный React-чат в static/chat/
+web/               # исходники React-чата (Vite; сборка → app/static/chat/)
+tests/             # unittest: бэкенд + HTTP-смоук сервера
 runtime/           # НЕ публикуется: Python, Chromium, gpt2giga, cacert.pem
 data/              # НЕ публикуется: база, ключи, скиллы, профиль браузера
 venv/              # НЕ публикуется: создаётся файлом запуска
 START.cmd          # точка входа для портативной сборки (Windows)
 GET_RUNTIME.cmd    # скачивание портативного рантайма
 ```
+
+## Тесты
+
+Только стандартная библиотека Python, ничего ставить не нужно. HTTP-смоук поднимает сервер сам (без браузера, порт 8899) и гасит его через `/api/shutdown`.
+
+```
+venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Проверяются: схемы инструментов, пресеты провайдеров, FTS5-память, парсинг скиллов, запрет приватных адресов в веб-инструментах; затем живой сервер — guard от чужих `Host`, статика, i18n, CRUD памяти и чатов, «пустого» состояния нет, `404` на неизвестных путях.
 
 ## Провайдеры и модели
 
