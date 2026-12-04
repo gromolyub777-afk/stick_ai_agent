@@ -561,6 +561,10 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         proc.stop()
                     finally:
+                        try:
+                            (db.DATA / "stick.lock").unlink(missing_ok=True)
+                        except Exception:
+                            pass
                         os._exit(0)
                 threading.Timer(0.4, _bye).start()
                 return self.send_json({"ok": True})

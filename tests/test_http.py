@@ -137,6 +137,8 @@ class TestHttpSmoke(unittest.TestCase):
         self.assertEqual(status, 200)
         self.proc.wait(timeout=15)
         self.assertIsNotNone(self.proc.returncode)
+        # os._exit в shutdown-обработчике не должен оставлять устаревший лок
+        self.assertFalse((ROOT / "data" / "stick.lock").exists())
 
 
 if __name__ == "__main__":
