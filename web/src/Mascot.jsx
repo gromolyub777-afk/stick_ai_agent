@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 
 const REDUCED = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/* Маскот «стик» — порт из chat-v3.html (эталон).
+/* Маскот «стик».
    Живая машина состояний: гуляет по свободной области чата, дышит, моргает,
    делает микро-жесты (взгляд/потягивание/моргание), засыпает после 2 минут
    покоя и просыпается от курсора, следит глазами и наклоняет голову,
@@ -83,7 +83,7 @@ export default function Mascot({ state = "IDLE", enabled = true, composerRef }) 
   );
 }
 
-/* ── машина состояний: порт StikMascot из chat-v3.html ─────────────── */
+/* ── машина состояний ──────────────────────────────────────────── */
 class StikMascot {
   constructor(layer, el, composer, input, thread) {
     this.layer = layer;

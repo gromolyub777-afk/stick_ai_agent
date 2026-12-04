@@ -243,7 +243,7 @@
 .chat-shell{isolation:isolate;background-image:var(--chat-pattern,none);background-size:var(--chat-pattern-size,auto);
   background-repeat:repeat;background-position:0 0}
 
-/* ── орб-маскот (эталон app/static/chat-v3.html) ───────────────────── */
+/* ── орб-маскот ──────────────────────────────────────────── */
 .thread{position:relative;z-index:1}
 .mascot-layer{position:fixed;inset:0;z-index:3;pointer-events:none;overflow:hidden}
 .mascot{position:absolute;left:0;top:0;width:112px;height:112px;pointer-events:none;will-change:transform;
