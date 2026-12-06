@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS attachments(
   message_id INTEGER DEFAULT 0, path TEXT NOT NULL, name TEXT DEFAULT '',
   mime TEXT DEFAULT '', size INTEGER DEFAULT 0, kind TEXT DEFAULT 'file',
   ocr INTEGER DEFAULT 0, text TEXT DEFAULT '', status TEXT DEFAULT 'ready',
-  error TEXT DEFAULT '', created_at TEXT);
+  preview TEXT DEFAULT '', error TEXT DEFAULT '', created_at TEXT);
 CREATE TABLE IF NOT EXISTS agent_proposals(
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL, chat_id TEXT DEFAULT '',
   agent_id TEXT DEFAULT '', action TEXT DEFAULT 'create', payload TEXT DEFAULT '{}',
@@ -141,6 +141,10 @@ def init() -> None:
             con.execute("ALTER TABLE chats ADD COLUMN agent_id TEXT DEFAULT ''")
         if "reasoning" not in cols:
             con.execute("ALTER TABLE chats ADD COLUMN reasoning INTEGER DEFAULT 0")
+        acols = {row[1] for row in con.execute("PRAGMA table_info(attachments)")}
+        if "preview" not in acols:
+            # сжатая копия картинки в data/vision: модель помнит её между сообщениями
+            con.execute("ALTER TABLE attachments ADD COLUMN preview TEXT DEFAULT ''")
         mcols = {row[1] for row in con.execute("PRAGMA table_info(messages)")}
         if "context" not in mcols:
             con.execute("ALTER TABLE messages ADD COLUMN context TEXT DEFAULT ''")
@@ -194,6 +198,7 @@ def init() -> None:
         defaults = {
             "subagents_mode": "main", "subagents_limit": "4", "subagents_timeout": "180",
             "subagents_write": "0", "attach_allow_any": "1",
+            "vision_memory": "1", "vision_memory_count": "2",
         }
         for key, val in defaults.items():
             con.execute("INSERT OR IGNORE INTO meta(key,value) VALUES(?,?)", (key, val))

@@ -695,6 +695,24 @@ def run(chat_id: str, user_text: str, emit, should_stop=None, attachment_ids=Non
     if vision:
         ctx += ("\n\n[Изображения приложены к сообщению напрямую — ты видишь их сам, без OCR. "
                 "Опирайся на то, что на них изображено, и цитируй текст с картинки дословно.]")
+    # Память по картинке между сообщениями: изображение уходит в модель только
+    # со своим запросом. Если новых картинок нет, а в чате они были, прикладываем
+    # последние превью — иначе «а что там слева?» модель уже не ответит.
+    memory = []
+    if not images and llm.supports_vision(model) and db.setting("vision_memory", "1") == "1":
+        try:
+            limit = int(db.setting("vision_memory_count", str(attachments.VISION_MEMORY_DEFAULT)) or 0)
+        except (TypeError, ValueError):
+            limit = attachments.VISION_MEMORY_DEFAULT
+        memory = attachments.vision_memory(chat_id, limit=max(0, min(limit, 4)))
+        if memory:
+            names = [m.get("name") or "изображение" for m in memory]
+            emit("vision", {"model": model, "images": 0, "memory": len(memory), "names": names})
+            db.log("info", "vision.memory", {"model": model, "images": len(memory), "names": names},
+                   chat_id=chat_id, provider=provider["name"])
+            ctx += ("\n\n[К этому сообщению приложены картинки из ПРОШЛЫХ сообщений чата ("
+                    + ", ".join(names) + "). Вопросы вида «что там», «слева», «на фото», "
+                    "«эта картинка» относятся к ним — они снова приложены, смотри на них.]")
     if not ctx:
         # follow-up about an image may arrive without re-attaching it: remind the
         # model about the local OCR text instead of letting it claim "no OCR".
@@ -735,9 +753,9 @@ def run(chat_id: str, user_text: str, emit, should_stop=None, attachment_ids=Non
                                        "Используй как факты о проектах, скиллах и договорённостях; "
                                        "не пересказывай этот список пользователю.\n" + gctx["text"]})
 
-    if vision:
+    if vision or memory:
         # блоки добавляем последними: сжатие и вставка памяти пересобирают список
-        messages = attachments.to_vision(messages, vision)
+        messages = attachments.to_vision(messages, vision, memory=memory)
 
     schemas = tools._tool_defs(project, agent)
     tool_calls_total = 0

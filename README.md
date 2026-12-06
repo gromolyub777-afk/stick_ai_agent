@@ -37,7 +37,7 @@ So the license is MIT instead of a subscription: no trial, no pro tier, no telem
   tops results up with free Wikipedia/Bing/DuckDuckGo, and scores them
   (semantic 0.7 / keyword 0.3). Ships `GET /search?q=...` and MCP tools, works
   offline, configured by `config.json`.
-- **Attachments and OCR.** Drag and drop, Tesseract for images and scans, pictures rendered inline. The `OCR` toggle above the composer decides the path: on — text is recognised locally; off — the image goes to the model itself, if it can see (GPT-4o/4.1, o3, Claude, Gemini, Qwen-VL, GigaChat-2-Max). Text-only models fall back to Tesseract automatically.
+- **Attachments and OCR.** Drag and drop, Tesseract for images and scans, pictures rendered inline. The `OCR` toggle above the composer decides the path: on — text is recognised locally; off — the image goes to the model itself, if it can see (GPT-4o/4.1, o3, Claude, Gemini, Qwen-VL, GigaChat-2-Max). Text-only models fall back to Tesseract automatically. Pictures stay in the chat's memory: the last two are re-attached to a new question, so "what's on the left?" works without re-uploading (toggleable in settings).
 
 The interface is one HTML file with no build step: one stage, panels you can drag and rearrange, a command palette on `Ctrl K`, vector-only graphics, and respect for `prefers-reduced-motion`.
 

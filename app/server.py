@@ -1186,6 +1186,7 @@ class Handler(BaseHTTPRequestHandler):
                     db.run("DELETE FROM fts_msg WHERE chat_id=?", (cid,))
                     db.run("DELETE FROM proposals WHERE chat_id=?", (cid,))
                 db.run("DELETE FROM messages WHERE chat_id IN (SELECT id FROM chats WHERE project_id=?)", (pid,))
+                attachments.forget(project_id=pid)
                 db.run("DELETE FROM attachments WHERE project_id=?", (pid,))
                 db.run("DELETE FROM subagent_runs WHERE chat_id IN (SELECT id FROM chats WHERE project_id=?)", (pid,))
                 db.run("DELETE FROM chats WHERE project_id=?", (pid,))
@@ -1198,11 +1199,13 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/chats/"):
                 cid = path.split("/")[3]
                 db.run("DELETE FROM messages WHERE chat_id=?", (cid,))
+                attachments.forget(chat_id=cid)
                 db.run("DELETE FROM attachments WHERE chat_id=?", (cid,))
                 db.run("DELETE FROM subagent_runs WHERE chat_id=?", (cid,))
                 db.run("DELETE FROM chats WHERE id=?", (cid,))
                 return self.send_json({"ok": True})
             if path.startswith("/api/attachments/"):
+                attachments.forget(att_id=path.split("/")[3])
                 db.run("DELETE FROM attachments WHERE id=?", (path.split("/")[3],))
                 return self.send_json({"ok": True})
             if path.startswith("/api/agents/"):

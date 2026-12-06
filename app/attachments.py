@@ -28,6 +28,12 @@ OCR_TIMEOUT = 90
 # а запрос остаётся маленьким.
 VISION_SIDE = 1568
 VISION_MAX_BYTES = 5 * 1024 * 1024
+# Превью для истории: картинка уходит в модель только вместе со своим запросом,
+# поэтому сжатую копию держим на диске (data/vision/<att>.<ext>) и подмешиваем
+# к следующим репликам чата — без повторного сжатия на каждом сообщении.
+PREVIEW_SIDE = 1024
+PREVIEW_MAX_BYTES = 900 * 1024
+VISION_MEMORY_DEFAULT = 2
 
 
 def mime_for(path: Path) -> str:
@@ -232,6 +238,13 @@ def store(project_id: str, chat_id: str, path: str, do_ocr: bool = False) -> dic
             res["kind"], 1 if do_ocr else 0, res.get("text") or "", "ready",
             res.get("ocr_error") or "", db.now()))
     row = db.one("SELECT * FROM attachments WHERE id=?", (aid,))
+    if row and row.get("kind") == "image":
+        # превью готовим сразу: чат должен помнить картинку, даже если её
+        # первый раз отправили с включённым OCR (тогда модель её не видела)
+        try:
+            preview_bytes(dict(row))
+        except Exception as exc:
+            db.log("warn", "vision.preview_failed", {"id": aid, "error": str(exc)[:200]})
     return {"ok": True, "attachment": public(row), "id": aid}
 
 
@@ -255,31 +268,71 @@ def ocr_now(att: dict) -> str:
     return text
 
 
-def _vision_data_url(path: Path, mime: str = "") -> str:
-    """Картинка как data URL для модели: длинная сторона ≤ VISION_SIDE."""
-    raw = path.read_bytes()
-    suffix = path.suffix.lower()
+def _compress_image(raw: bytes, suffix: str) -> tuple:
+    """Сжать картинку для модели: длинная сторона ≤ PREVIEW_SIDE.
+
+    Скриншоты и схемы остаются PNG, пока влезают в лимит: JPEG размывает
+    мелкий текст и тонкие линии. Фото — всегда JPEG.
+    """
     try:
         from io import BytesIO
         from PIL import Image
         with Image.open(BytesIO(raw)) as im:
             im = im.convert("RGB")
-            if max(im.size) > VISION_SIDE:
-                im.thumbnail((VISION_SIDE, VISION_SIDE))
+            if max(im.size) > PREVIEW_SIDE:
+                im.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE))
             buf = BytesIO()
-            if suffix in (".png", ".gif", ".bmp", ".webp"):
-                # скриншоты и схемы: PNG без потерь, линии остаются резкими
+            im.save(buf, format="JPEG", quality=86, optimize=True)
+            jpeg = buf.getvalue()
+            if suffix in (".png", ".bmp", ".gif"):
+                buf = BytesIO()
                 im.save(buf, format="PNG", optimize=True)
-                mime = "image/png"
-            else:
-                im.save(buf, format="JPEG", quality=88, optimize=True)
-                mime = "image/jpeg"
-        raw = buf.getvalue()
+                png = buf.getvalue()
+                if len(png) <= PREVIEW_MAX_BYTES and len(png) <= len(jpeg) * 3:
+                    return png, "image/png"
+            return jpeg, "image/jpeg"
     except Exception:
-        # нет Pillow — отправляем исходник, лишь бы влез в лимит
-        mime = mime or mime_for(path)
+        # нет Pillow или битый файл — отдаём как есть, лимит проверит вызывающий
+        return raw, mime_for(Path("img" + suffix))
+
+
+def _row_exists(att_id: str) -> bool:
+    try:
+        return bool(db.one("SELECT 1 AS x FROM attachments WHERE id=?", (att_id,)))
+    except Exception:
+        return False
+
+
+def preview_bytes(att: dict) -> tuple:
+    """Байты и mime превью картинки; первый раз — с сохранением на диск.
+
+    Файл нужен, чтобы «память по картинке» работала между сообщениями и не
+    зависела от исходника: пользователь может переименовать, перенести или
+    удалить файл, а чат продолжит его помнить.
+    """
+    saved = (att.get("preview") or "").strip()
+    if saved:
+        p = Path(saved)
+        if p.is_file():
+            return p.read_bytes(), mime_for(p)
+    src = Path(att["path"])
+    raw, mime = _compress_image(src.read_bytes(), src.suffix.lower())
     if len(raw) > VISION_MAX_BYTES:
         raise ValueError("картинка больше 5 МБ даже после сжатия")
+    an_id = (att.get("id") or "").strip()
+    if an_id and _row_exists(an_id):
+        target = db.DATA / "vision" / (an_id + (".png" if mime == "image/png" else ".jpg"))
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(raw)
+            db.run("UPDATE attachments SET preview=? WHERE id=?", (str(target), an_id))
+            att["preview"] = str(target)
+        except Exception as exc:
+            db.log("warn", "vision.preview_failed", {"id": an_id, "error": str(exc)[:200]})
+    return raw, mime
+
+
+def _data_url(raw: bytes, mime: str) -> str:
     return "data:%s;base64,%s" % (mime, base64.b64encode(raw).decode("ascii"))
 
 
@@ -290,22 +343,85 @@ def vision_blocks(atts) -> list:
         if att.get("kind") != "image":
             continue
         try:
-            url = _vision_data_url(Path(att["path"]), att.get("mime") or "")
+            raw, mime = preview_bytes(att)
         except Exception as exc:
             db.log("warn", "vision.encode_failed",
                    {"name": att.get("name"), "error": str(exc)[:200]})
             continue
-        blocks.append({"type": "image_url", "image_url": {"url": url}})
+        blocks.append({"type": "image_url", "image_url": {"url": _data_url(raw, mime)}})
     return blocks
 
 
-def to_vision(messages, blocks) -> list:
+def vision_memory(chat_id: str, exclude=(), limit: int = VISION_MEMORY_DEFAULT) -> list:
+    """Превью прошлых картинок чата — чтобы модель помнила их без нового вложения.
+
+    Берём только те вложения, что уже показывались модели (у них есть превью):
+    картинка, отправленная с OCR, в память не попадает, пока её не откроют.
+    """
+    skip = set(exclude or ())
+    if not chat_id or limit <= 0:
+        return []
+    try:
+        rows = db.q("SELECT id,name,preview FROM attachments WHERE chat_id=? AND kind='image'"
+                    " AND COALESCE(preview,'')<>'' ORDER BY rowid DESC LIMIT ?",
+                    (chat_id, limit + len(skip) + 4))
+    except Exception:
+        return []
+    out = []
+    for row in rows:
+        if row["id"] in skip:
+            continue
+        path = Path(row.get("preview") or "")
+        if not path.is_file():
+            continue
+        try:
+            raw, mime = path.read_bytes(), mime_for(path)
+        except Exception:
+            continue
+        out.append({"id": row["id"], "name": row.get("name") or path.name,
+                    "block": {"type": "image_url",
+                              "image_url": {"url": _data_url(raw, mime)}}})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def forget(chat_id: str = "", project_id: str = "", att_id: str = "") -> int:
+    """Удалить файлы превью перед удалением строк вложений из базы."""
+    if att_id:
+        where, args = "id=?", (att_id,)
+    elif chat_id:
+        where, args = "chat_id=?", (chat_id,)
+    elif project_id:
+        where, args = "project_id=?", (project_id,)
+    else:
+        return 0
+    try:
+        rows = db.q(f"SELECT preview FROM attachments WHERE {where}", args)
+    except Exception:
+        return 0
+    removed = 0
+    for row in rows:
+        path = str(row.get("preview") or "").strip()
+        if not path:
+            continue
+        try:
+            Path(path).unlink(missing_ok=True)
+            removed += 1
+        except Exception:
+            pass
+    return removed
+
+
+def to_vision(messages, blocks, memory=()) -> list:
     """Приложить изображения к последнему сообщению пользователя.
 
     Провайдер получает content-массив: сначала текст, потом картинки. В базе
     остаётся только текст, поэтому история не растёт от повторных отправок.
+    `memory` — превью из прошлых сообщений: к каждой картинке идёт подпись,
+    иначе модель считает, что пользователь приложил их только что.
     """
-    if not blocks:
+    if not blocks and not memory:
         return messages
     out = list(messages)
     for index in range(len(out) - 1, -1, -1):
@@ -313,8 +429,17 @@ def to_vision(messages, blocks) -> list:
             continue
         content = out[index].get("content")
         text = content if isinstance(content, str) else ""
+        parts = [{"type": "text", "text": text or ""}]
+        for item in memory or ():
+            if not item.get("block"):
+                continue
+            parts.append({"type": "text",
+                          "text": "[картинка из предыдущего сообщения этого чата: "
+                                  + (item.get("name") or "изображение") + "]"})
+            parts.append(item["block"])
+        parts += list(blocks or ())
         out[index] = dict(out[index])
-        out[index]["content"] = [{"type": "text", "text": text or ""}] + list(blocks)
+        out[index]["content"] = parts
         break
     return out
 

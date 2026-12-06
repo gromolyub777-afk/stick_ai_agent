@@ -997,6 +997,7 @@
           B.log('info', 'инструмент · ' + (p.name || '') + ' · ' + short(p.result || '', 38));
         } else if (name === 'vision') {
           if (p.fallback) B.showToast('модель не видит картинки · включил OCR');
+          else if (p.memory) B.log('info', 'vision · ' + p.memory + ' из истории чата');
           else B.log('info', 'vision · ' + (p.images || 1) + ' изображение смотрит модель');
         } else if (name === 'graph' && (p.nodes || p.edges)) {
           memChip(holder, p);
@@ -1164,6 +1165,7 @@
     const subTimeout = $('#ss-sub-timeout'); if (subTimeout) subTimeout.value = settings.subagents_timeout || '180';
     const subWrite = $('#ss-sub-write'); if (subWrite) subWrite.setAttribute('aria-pressed', settings.subagents_write === '1' ? 'true' : 'false');
     const attach = $('#ss-attach-any'); if (attach) attach.setAttribute('aria-pressed', settings.attach_allow_any === '0' ? 'false' : 'true');
+    const vmem = $('#ss-vision-memory'); if (vmem) vmem.setAttribute('aria-pressed', settings.vision_memory === '0' ? 'false' : 'true');
     const sounds = $('#ss-sounds'); if (sounds) sounds.setAttribute('aria-pressed', settings.sounds === '1' ? 'true' : 'false');
     const auto = $('#ss-auto-proxy'); if (auto) auto.setAttribute('aria-pressed', settings.auto_proxy === '0' ? 'false' : 'true');
     ['anim', 'depth', 'snap'].forEach(k => {
@@ -1632,6 +1634,15 @@
         const on = btn.getAttribute('aria-pressed') !== 'true';
         btn.setAttribute('aria-pressed', on ? 'true' : 'false');
         saveSettings({ attach_allow_any: on ? '1' : '0' });
+        return;
+      }
+      if (t.closest('#ss-vision-memory')) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        const btn = $('#ss-vision-memory');
+        const on = btn.getAttribute('aria-pressed') !== 'true';
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        saveSettings({ vision_memory: on ? '1' : '0' });
+        B.showToast(on ? 'картинки из истории прикладываются' : 'картинки из истории не прикладываются');
         return;
       }
       if (t.closest('#ss-auto-proxy')) {
