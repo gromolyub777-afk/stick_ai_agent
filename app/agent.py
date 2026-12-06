@@ -408,7 +408,19 @@ def tokens(text: str) -> int:
 def count_tokens(messages) -> int:
     total = 0
     for m in messages:
-        total += tokens(m.get("content") or "") + 4
+        content = m.get("content")
+        if isinstance(content, list):
+            # сообщение с картинками: считаем текст и добавляем цену изображения
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") == "text":
+                    total += tokens(part.get("text") or "")
+                elif part.get("type") == "image_url":
+                    total += 800
+        else:
+            total += tokens(content or "")
+        total += 4
         if m.get("tool_calls"):
             total += tokens(json.dumps(m["tool_calls"], ensure_ascii=False))
     return total
@@ -613,7 +625,8 @@ def _stopped(chat_id: str, text: str, emit) -> None:
         pass
 
 
-def run(chat_id: str, user_text: str, emit, should_stop=None, attachment_ids=None) -> None:
+def run(chat_id: str, user_text: str, emit, should_stop=None, attachment_ids=None,
+        ocr: bool = True) -> None:
     stop = should_stop or (lambda: False)
     chat = db.one("SELECT * FROM chats WHERE id=?", (chat_id,))
     if not chat:
@@ -658,7 +671,30 @@ def run(chat_id: str, user_text: str, emit, should_stop=None, attachment_ids=Non
         if row and (not row["chat_id"] or row["chat_id"] == chat_id):
             atts.append(row)
     _title(chat_id, user_text)
-    ctx = attachments.context(atts)
+
+    # Картинки: галочка OCR включена — распознаём локально; выключена — отдаём
+    # изображение самой модели, если она умеет смотреть. Не-vision модель
+    # смотрит не может, для неё OCR остаётся единственным источником текста.
+    images = [a for a in atts if a.get("kind") == "image"]
+    vision = []
+    if images and not ocr:
+        if llm.supports_vision(model):
+            vision = attachments.vision_blocks(images)
+            if vision:
+                emit("vision", {"model": model, "images": len(vision)})
+                db.log("info", "vision.blocks", {"model": model, "images": len(vision)},
+                       chat_id=chat_id, provider=provider["name"])
+        else:
+            for att in images:
+                att["text"] = attachments.ocr_now(att) or att.get("text") or ""
+            emit("vision", {"model": model, "images": len(images), "fallback": True})
+            db.log("info", "vision.fallback_ocr", {"model": model, "images": len(images)},
+                   chat_id=chat_id, provider=provider["name"])
+
+    ctx = attachments.context(atts, vision=bool(vision))
+    if vision:
+        ctx += ("\n\n[Изображения приложены к сообщению напрямую — ты видишь их сам, без OCR. "
+                "Опирайся на то, что на них изображено, и цитируй текст с картинки дословно.]")
     if not ctx:
         # follow-up about an image may arrive without re-attaching it: remind the
         # model about the local OCR text instead of letting it claim "no OCR".
@@ -698,6 +734,10 @@ def run(chat_id: str, user_text: str, emit, should_stop=None, attachment_ids=Non
                             "content": "Память (граф знаний), релевантное к текущей реплике. "
                                        "Используй как факты о проектах, скиллах и договорённостях; "
                                        "не пересказывай этот список пользователю.\n" + gctx["text"]})
+
+    if vision:
+        # блоки добавляем последними: сжатие и вставка памяти пересобирают список
+        messages = attachments.to_vision(messages, vision)
 
     schemas = tools._tool_defs(project, agent)
     tool_calls_total = 0

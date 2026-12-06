@@ -59,7 +59,8 @@ VERSION = "1.0.0"
 IS_WIN = os.name == "nt"
 
 
-def run_chat(chat_id: str, text: str, emit, should_stop=None, attachment_ids=None) -> None:
+def run_chat(chat_id: str, text: str, emit, should_stop=None, attachment_ids=None,
+             ocr: bool = True) -> None:
     """Один ход агента — общий путь SSE-чата и блокирующего api.chat плагинов."""
     try:
         PLUGINS.user_message(text, {"chat_id": chat_id,
@@ -67,7 +68,7 @@ def run_chat(chat_id: str, text: str, emit, should_stop=None, attachment_ids=Non
     except Exception:
         pass  # хуки плагинов не должны мешать чату
     agent.run(chat_id, text, emit, should_stop=should_stop,
-              attachment_ids=attachment_ids)
+              attachment_ids=attachment_ids, ocr=ocr)
 
 
 def chat_once(text: str, model=None, provider=None) -> str:
@@ -1253,6 +1254,10 @@ class Handler(BaseHTTPRequestHandler):
         data = self.body()
         text = (data.get("text") or "").strip()
         attachment_ids = data.get("attachment_ids") or []
+        # ocr: true — распознавать картинки локально (Tesseract);
+        #      false — отдать изображение модели, если она умеет смотреть
+        ocr = data.get("ocr")
+        ocr = True if ocr is None else bool(ocr)
         if not text and not attachment_ids:
             return self.send_json({"error": "пустое сообщение"}, 400)
         # one generation per chat: a second tab / refreshed page must not
@@ -1292,7 +1297,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if self.ensure_gigachat(chat_id, emit):
                     run_chat(chat_id, text, emit, should_stop=stop.is_set,
-                             attachment_ids=attachment_ids)
+                             attachment_ids=attachment_ids, ocr=ocr)
                     try:
                         emit("context", agent.context_stats(chat_id))
                     except Exception:

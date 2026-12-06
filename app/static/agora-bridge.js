@@ -721,11 +721,36 @@
     }
   }
 
+  /* OCR: включён — картинки распознаются локально (Tesseract) и модель получает
+     текст; выключен — изображение уходит в модель как image_url, если она умеет
+     смотреть. Выбор запоминается между перезапусками. */
+  const OCR_KEY = 'stick.ocr';
+  let ocrOn = localStorage.getItem(OCR_KEY) !== '0';
+
+  function renderOcr() {
+    const btn = $('#ocr-btn');
+    if (!btn) return;
+    btn.classList.toggle('on', ocrOn);
+    btn.setAttribute('aria-pressed', ocrOn ? 'true' : 'false');
+    btn.title = ocrOn
+      ? 'OCR включён: текст с картинок распознаётся локально. Выключите — и vision-модель посмотрит на фото сама.'
+      : 'OCR выключен: картинка уходит модели напрямую, если она умеет смотреть. Текстовая модель получит OCR автоматически.';
+  }
+
+  function toggleOcr() {
+    ocrOn = !ocrOn;
+    localStorage.setItem(OCR_KEY, ocrOn ? '1' : '0');
+    renderOcr();
+    B.showToast(ocrOn ? 'OCR включён · текст локально' : 'OCR выключен · смотрит модель');
+  }
+
+  renderOcr();
+
   async function uploadFiles(files, chat) {
     const ids = [];
     for (const f of files) {
       if (!f.raw) continue;
-      const q = new URLSearchParams({ name: f.name, chat: chat.id, ocr: '1' });
+      const q = new URLSearchParams({ name: f.name, chat: chat.id, ocr: ocrOn ? '1' : '0' });
       const res = await fetch('/api/upload?' + q.toString(), { method: 'POST', body: f.raw });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || 'не удалось загрузить ' + f.name);
@@ -932,7 +957,7 @@
     try {
       const res = await fetch('/api/chats/' + encodeURIComponent(c.id) + '/send', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, attachment_ids: ids })
+        body: JSON.stringify({ text, attachment_ids: ids, ocr: ocrOn })
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -970,6 +995,9 @@
             runLast.lab.textContent = (p.name || 'инструмент') + ' · готово';
           }
           B.log('info', 'инструмент · ' + (p.name || '') + ' · ' + short(p.result || '', 38));
+        } else if (name === 'vision') {
+          if (p.fallback) B.showToast('модель не видит картинки · включил OCR');
+          else B.log('info', 'vision · ' + (p.images || 1) + ' изображение смотрит модель');
         } else if (name === 'graph' && (p.nodes || p.edges)) {
           memChip(holder, p);
           B.log('info', 'память · ' + (p.nodes || 0) + ' узлов · ' + (p.tokens || 0) + ' ток');
@@ -1650,6 +1678,12 @@
         if (del.dataset.armed !== '1') { del.dataset.armed = '1'; del.textContent = 'точно?'; setTimeout(() => { del.dataset.armed = ''; del.textContent = 'удалить'; }, 3000); return; }
         e.preventDefault(); e.stopImmediatePropagation();
         gigaAction('/api/gigachat/keys/' + del.dataset.gkeyDel + '/delete', {}).catch(() => {});
+        return;
+      }
+
+      if (t.closest('#ocr-btn')) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        toggleOcr();
         return;
       }
 

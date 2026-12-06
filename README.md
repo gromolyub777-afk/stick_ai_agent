@@ -32,7 +32,7 @@ So the license is MIT instead of a subscription: no trial, no pro tier, no telem
 - **Six providers plus any OpenAI-compatible endpoint.** Model is chosen per chat. The GigaChat proxy starts and stops with the app.
 - **Plugins.** Chat handlers, custom routes, config. A Telegram plugin with per-user models and access control ships in the box.
 - **Sandbox and deep search.** Code runs in a separate process without access to your keys; web research runs in steps and returns sources.
-- **Attachments and OCR.** Drag and drop, Tesseract for images and scans, pictures rendered inline.
+- **Attachments and OCR.** Drag and drop, Tesseract for images and scans, pictures rendered inline. The `OCR` toggle above the composer decides the path: on — text is recognised locally; off — the image goes to the model itself, if it can see (GPT-4o/4.1, o3, Claude, Gemini, Qwen-VL, GigaChat-2-Max). Text-only models fall back to Tesseract automatically.
 
 The interface is one HTML file with no build step: one stage, panels you can drag and rearrange, a command palette on `Ctrl K`, vector-only graphics, and respect for `prefers-reduced-motion`.
 

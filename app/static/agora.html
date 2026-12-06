@@ -598,6 +598,11 @@ body{overflow:hidden}
 .attach-btn:hover{color:var(--gold);border-color:var(--gold-line);background:rgba(201,162,75,.06)}
 .attach-btn:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .attach-btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ocr-btn{height:44px;flex:none;padding:0 9px;border-radius:11px;border:1px solid var(--line);background:rgba(10,13,10,.42);color:var(--dim);font:600 10px/1 var(--mono);letter-spacing:.1em;cursor:pointer;transition:border-color .2s,color .2s,background .2s,opacity .2s}
+.ocr-btn:hover{color:var(--ivory);border-color:var(--gold-line);background:rgba(201,162,75,.06)}
+.ocr-btn.on{color:var(--gold);border-color:var(--gold-line);background:rgba(201,162,75,.10)}
+.ocr-btn[aria-pressed="false"]{opacity:.5}
+.ocr-btn:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .attach-row{display:flex;flex-wrap:wrap;gap:7px;padding:10px 16px 0}
 .attach-chip{display:flex;align-items:center;gap:8px;max-width:270px;padding:5px 7px 5px 6px;border:1px solid var(--line);border-radius:8px;background:rgba(10,13,10,.5);font:500 10.5px/1.2 var(--mono);color:var(--dim)}
 .attach-chip img{width:30px;height:30px;object-fit:cover;border-radius:5px;flex:none}
@@ -983,6 +988,9 @@ body{overflow:hidden}
               <button class="attach-btn" id="attach-btn" type="button" aria-label="Прикрепить файл" title="Прикрепить файл">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5 12.6 20a5.5 5.5 0 0 1-7.8-7.8l8.6-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.6a1.9 1.9 0 0 1-2.7-2.7l7.9-8"/></svg>
               </button>
+              <button class="ocr-btn on" id="ocr-btn" type="button" aria-pressed="true"
+                      title="OCR включён: текст с картинок распознаётся локально. Выключите — и vision-модель посмотрит на фото сама."
+                      aria-label="Распознавание текста на картинках (OCR)">OCR</button>
               <textarea class="comp-input" id="comp" rows="3" placeholder="скажи стику…" autocomplete="off" spellcheck="false" aria-label="Сообщение для стика (Enter — отправить, Shift+Enter — новая строка)"></textarea>
               <button class="send" id="send" aria-label="Отправить"><svg class="send-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 3 10.5l6.6 2.2L21 3Z"/><path d="M9.6 12.7 12.9 21l8.1-18"/></svg><span class="stop-square" aria-hidden="true"></span></button>
             </div>

@@ -19,7 +19,8 @@ PRESETS = {
     "qwen": {"kind": "openai", "label": "Qwen (DashScope)",
              "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
              "model_default": "qwen-max",
-             "models": ["qwen-max", "qwen-plus", "qwen-turbo", "qwen-long", "qwen-flash"]},
+             "models": ["qwen-max", "qwen-plus", "qwen-turbo", "qwen-long", "qwen-flash",
+                        "qwen-vl-max", "qwen-vl-plus"]},
     "cloudru": {"kind": "openai", "label": "Cloud.ru",
                "base_url": "https://foundation-models.api.cloud.ru/v1",
                "model_default": "GigaChat/GigaChat-4-708B-A41",
@@ -54,9 +55,34 @@ CONTEXT = {
     "gpt-4.1-nano": 1047576, "o3": 200000, "o3-mini": 200000, "o4-mini": 200000,
     "qwen-max": 131072, "qwen-plus": 131072, "qwen-turbo": 1000000,
     "qwen-long": 1000000, "qwen-flash": 1000000,
+    "qwen-vl-max": 131072, "qwen-vl-plus": 131072,
     "GigaChat/GigaChat-4-708B-A41": 1000000, "GigaChat/GigaChat-4-37B-A3": 1000000,
 }
 CONTEXT_DEFAULT = 65536
+
+# Модели, которым можно отдать картинку напрямую (OpenAI-формат image_url).
+# Список намеренно по подстрокам: провайдеры добавляют суффиксы и даты к именам.
+VISION_HINTS = (
+    "gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "chatgpt-4o", "o3", "o4-mini",
+    "claude", "gemini", "llama-4", "llama-3.2", "qwen-vl", "vl-max", "vl-plus",
+    "pixtral", "internvl", "glm-4v", "gemma-3", "mistral-small",
+    "gigachat-2-max", "gigachat-4", "gigachat/gigachat-4",
+)
+# Явные исключения: текстовая линейка, куда картинку отправлять нельзя
+NO_VISION_HINTS = ("deepseek", "o3-mini", "o1-mini", "o1-preview", "gigachat-3", "gigachat-2-pro")
+
+
+def supports_vision(model: str) -> bool:
+    """Умеет ли модель смотреть на изображение (а не только читать текст).
+
+    Нужно, чтобы решить: отдать картинку провайдеру как `image_url` или прогнать
+    локальный OCR и вложить текст. Ошибка здесь стоит дорого: не-vision модель
+    получит блок изображения и ответит ошибкой 400.
+    """
+    m = (model or "").strip().lower()
+    if not m or any(bad in m for bad in NO_VISION_HINTS):
+        return False
+    return any(hint in m for hint in VISION_HINTS)
 
 
 def context_limit(model: str) -> int:
