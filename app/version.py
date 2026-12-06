@@ -4,5 +4,5 @@ VERSION читают сервер (для /api/bootstrap и апдейтера) 
 который тянет архивы релизов с github.
 """
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 REPO = "gromolyub777-afk/stick_ai_agent"

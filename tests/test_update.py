@@ -163,6 +163,15 @@ class ApplyTest(unittest.TestCase):
         self.assertNotIn("app/stay.py", res["files"])
         self.assertEqual((self.root / "app" / "stay.py").stat().st_mtime_ns, before)
 
+    def test_crlf_only_difference_is_not_rewritten(self):
+        (self.root / "app" / "win.py").write_bytes(b"line one\r\nline two\r\n")
+        archive = make_tar({"stick_ai_agent-1.2.0/app/win.py": "line one\nline two\n"})
+        with mock.patch.object(update, "_request", return_value=archive):
+            res = update.apply("v1.2.0")
+        self.assertNotIn("app/win.py", res["files"])
+        self.assertEqual((self.root / "app" / "win.py").read_bytes(),
+                         b"line one\r\nline two\r\n")
+
     def test_status_is_local(self):
         res = update.status()
         self.assertEqual(res["current"], "1.0.0")

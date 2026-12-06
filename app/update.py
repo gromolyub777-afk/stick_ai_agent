@@ -180,6 +180,18 @@ def _relative(name: str) -> Path | None:
     return rel
 
 
+def _same(old: bytes, new: bytes) -> bool:
+    """Одинаковое содержимое, даже если локально файл лежит с CRLF.
+
+    Архивы с github собраны на Linux и приходят с LF, а рабочая копия на
+    Windows может быть выгружена с CRLF — без этой проверки обновление
+    переписывало бы полфайла ради переводов строк.
+    """
+    if old == new:
+        return True
+    return old.replace(b"\r\n", b"\n") == new.replace(b"\r\n", b"\n")
+
+
 def _write(path: Path, data: bytes) -> None:
     """Пишем через временный файл: обрыв на середине не оставит полфайла."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -206,7 +218,7 @@ def _unpack(raw: bytes, root: Path | None = None) -> dict:
             data = handle.read()
             target = root / rel
             try:
-                if target.is_file() and target.read_bytes() == data:
+                if target.is_file() and _same(target.read_bytes(), data):
                     continue
             except OSError:
                 pass

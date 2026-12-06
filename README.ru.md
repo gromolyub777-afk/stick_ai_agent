@@ -91,7 +91,7 @@ data/                   brain.db (чаты, ключи, память, скилл
 runtime/                портативные Python и Chromium, ставит GET_RUNTIME.cmd
 ```
 
-Ядро — стандартная библиотека: `http.server`, `sqlite3`, `urllib`, `subprocess`. Необязательны только Pillow и PyMuPDF для вложений — без них приложение работает. Примерно 8,6 тыс. строк Python, 5,6 тыс. JavaScript и 3,3 тыс. HTML, покрытых 195 тестами.
+Ядро — стандартная библиотека: `http.server`, `sqlite3`, `urllib`, `subprocess`. Необязательны только Pillow и PyMuPDF для вложений — без них приложение работает. Примерно 8,6 тыс. строк Python, 5,6 тыс. JavaScript и 3,3 тыс. HTML, покрытых 197 тестами.
 
 ## Обновление
 
@@ -123,7 +123,7 @@ runtime/                портативные Python и Chromium, ставит 
 
 ```bash
 PYTHONPATH=app STICK_DATA="$PWD/tests/_tmp" STICK_NO_BROWSER=1 \
-  python -m unittest discover -s tests -v      # 195 тестов, около 50 с
+  python -m unittest discover -s tests -v      # 197 тестов, около 50 с
 ```
 
 `STICK_DATA` уводит приложение в одноразовый профиль, поэтому тесты не трогают ваши чаты.

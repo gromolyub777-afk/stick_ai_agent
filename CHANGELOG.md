@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [1.1.2] — 2026-12-07
+
+### Fixed
+
+- Обновление больше не переписывает файлы, которые отличаются только переводами
+  строк: архивы с github приходят с LF, а рабочая копия на Windows может быть
+  с CRLF. Сравнение идёт по содержимому с нормализованными переводами строк,
+  поэтому `git status` после обновления остаётся чистым. Тест на это — в
+  `tests/test_update.py`, всего 197 тестов.
+
 ## [1.1.1] — 2026-12-07
 
 ### Fixed
@@ -63,7 +73,7 @@
 - `app/version.py` — версия и адрес репозитория в одном месте; номер версии
   показывается в шапке настроек.
 - Тесты `tests/test_update.py` (12 штук): сравнение версий, отбор файлов из архива,
-  распаковка, запрет на перезапись данных и `.env`. Всего 195 тестов.
+  распаковка, запрет на перезапись данных и `.env`. Всего 197 тестов.
 
 ### Changed
 
@@ -154,7 +164,8 @@
   логотипы `logo-16..256.png`.
 - `START.cmd` (заменён на `start_windows.bat`).
 
-[Unreleased]: https://github.com/gromolyub777-afk/stick_ai_agent/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/gromolyub777-afk/stick_ai_agent/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/gromolyub777-afk/stick_ai_agent/releases/tag/v1.1.2
 [1.1.1]: https://github.com/gromolyub777-afk/stick_ai_agent/releases/tag/v1.1.1
 [1.1.0]: https://github.com/gromolyub777-afk/stick_ai_agent/releases/tag/v1.1.0
 [1.0.0]: https://github.com/gromolyub777-afk/stick_ai_agent/releases/tag/v1.0.0

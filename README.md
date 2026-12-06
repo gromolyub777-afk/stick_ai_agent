@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-2f6f4f)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](https://www.python.org/downloads/)
 [![Windows · Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-4a4a4a)](#quick-start)
-[![Tests](https://img.shields.io/badge/tests-195%20passing-3f8f5f)](#development)
+[![Tests](https://img.shields.io/badge/tests-197%20passing-3f8f5f)](#development)
 
 ![стик: chat with a project-aware agent](docs/img/chat.png)
 
@@ -95,7 +95,7 @@ data/                   brain.db (chats, keys, memory, skills), projects, inbox
 runtime/                portable Python and Chromium, installed by GET_RUNTIME.cmd
 ```
 
-The core is the standard library: `http.server`, `sqlite3`, `urllib`, `subprocess`. The only optional packages are Pillow and PyMuPDF for attachments — without them the app still runs. Roughly 8.4k lines of Python, 5.5k of JavaScript and 3.3k of HTML, covered by 195 tests.
+The core is the standard library: `http.server`, `sqlite3`, `urllib`, `subprocess`. The only optional packages are Pillow and PyMuPDF for attachments — without them the app still runs. Roughly 8.4k lines of Python, 5.5k of JavaScript and 3.3k of HTML, covered by 197 tests.
 
 ## Updating
 
@@ -127,7 +127,7 @@ archive over the folder by hand. Details in [`docs/update.md`](docs/update.md).
 
 ```bash
 PYTHONPATH=app STICK_DATA="$PWD/tests/_tmp" STICK_NO_BROWSER=1 \
-  python -m unittest discover -s tests -v      # 195 tests, about 50 s
+  python -m unittest discover -s tests -v      # 197 tests, about 50 s
 ```
 
 `STICK_DATA` points the app at a throwaway profile, so the suite never touches your chats.
