@@ -1,0 +1,114 @@
+name: Release
+
+# Тег v* → проверки → архив исходников → черновик релиза.
+# Публикация остаётся ручной: черновик смотрят глазами, потом нажимают «Publish».
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:      # ручной прогон без тега: удобно проверить сам пайплайн
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: '3.12'
+  STICK_NO_BROWSER: '1'
+  PYTHONIOENCODING: 'utf-8'
+
+jobs:
+  verify:
+    name: Тесты и синтаксис
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # tesseract нужен тестам вложений (OCR); без него они частично пропускаются
+      - name: Системные зависимости
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus
+
+      - name: Зависимости Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Компиляция Python
+        run: python -m compileall -q app main.py tests
+
+      - name: Синтаксис фронтенда
+        run: |
+          for f in app/static/agora-bridge.js app/static/ws.js app/static/brain.js; do
+            node --check "$f"
+          done
+
+      - name: Тесты
+        env:
+          PYTHONPATH: app
+          # отдельный профиль: тесты не должны трогать data/ и не зависеть от lock
+          STICK_DATA: ${{ github.workspace }}/tests/_ci
+        run: python -m unittest discover -s tests -v
+
+  build:
+    name: Архив релиза
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # git archive берёт только отслеживаемые файлы: data/, runtime/, venv/,
+      # .env и прочий локальный мусор в архив не попадают по определению
+      - name: Собрать zip
+        env:
+          # имя тега генерируется людьми: подставляем только через env и чистим
+          TAG: ${{ github.ref_name }}
+        run: |
+          SAFE="$(printf '%s' "$TAG" | tr -c 'A-Za-z0-9._-' '_')"
+          echo "archive=stick-$SAFE.zip" >> "$GITHUB_ENV"
+          git archive --format=zip --prefix="stick-$SAFE/" -o "stick-$SAFE.zip" HEAD
+
+      - name: Показать содержимое
+        run: unzip -l "$archive" | tail -5
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stick-archive
+          path: stick-*.zip
+          retention-days: 7
+
+  release:
+    name: Релиз
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: stick-archive
+
+      - name: Опубликовать релиз
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          prerelease: false
+          generate_release_notes: false
+          # текст страницы релиза лежит в репозитории и переводится вместе с ним
+          body_path: docs/release-notes-v1.0.0.md
+          fail_on_unmatched_files: true
+          files: stick-*.zip

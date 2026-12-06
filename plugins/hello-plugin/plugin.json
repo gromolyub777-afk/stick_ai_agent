@@ -1,0 +1,8 @@
+{
+  "name": "hello-plugin",
+  "version": "1.0.0",
+  "api_version": 1,
+  "entry": "hello.py",
+  "description": "Пример плагина: приветствие с настройкой greeting.",
+  "author": "стик"
+}

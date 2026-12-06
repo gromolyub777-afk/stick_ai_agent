@@ -1,0 +1,8 @@
+{
+  "name": "telegram-plugin",
+  "version": "0.2.0",
+  "api_version": 1,
+  "entry": "telegram.py",
+  "description": "Telegram-бот: переписка с агентом стика прямо из мессенджера.",
+  "author": "стик"
+}

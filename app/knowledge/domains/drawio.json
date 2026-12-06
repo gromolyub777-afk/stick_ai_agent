@@ -1,0 +1,473 @@
+{
+ "id": "drawio",
+ "title": "draw.io / diagrams.net",
+ "about": "Формат .drawio (mxfile), модель mxGraph, стили, библиотеки фигур UML/C4/ГОСТ, слои и экспорт.",
+ "entities": [
+  {
+   "name": "mxfile",
+   "kind": "concept",
+   "attrs": {
+    "ru": "файл диаграммы drawio"
+   }
+  },
+  {
+   "name": "diagram",
+   "kind": "concept",
+   "attrs": {
+    "ru": "страница диаграммы"
+   }
+  },
+  {
+   "name": "mxGraphModel",
+   "kind": "concept",
+   "attrs": {
+    "ru": "модель графа drawio"
+   }
+  },
+  {
+   "name": "root",
+   "kind": "concept",
+   "attrs": {
+    "ru": "корень модели, id=0"
+   }
+  },
+  {
+   "name": "mxCell",
+   "kind": "concept",
+   "attrs": {
+    "ru": "ячейка графа"
+   }
+  },
+  {
+   "name": "mxGeometry",
+   "kind": "concept",
+   "attrs": {
+    "ru": "геометрия ячейки"
+   }
+  },
+  {
+   "name": "layer",
+   "kind": "concept",
+   "attrs": {
+    "ru": "слой диаграммы"
+   }
+  },
+  {
+   "name": "vertex",
+   "kind": "concept",
+   "attrs": {
+    "ru": "фигура"
+   }
+  },
+  {
+   "name": "edge",
+   "kind": "concept",
+   "attrs": {
+    "ru": "связь"
+   }
+  },
+  {
+   "name": "style",
+   "kind": "concept",
+   "attrs": {
+    "ru": "строка стиля ключ=значение"
+   }
+  },
+  {
+   "name": "exitX и exitY",
+   "kind": "concept",
+   "attrs": {
+    "ru": "точка выхода связи относительно рамки 0..1"
+   }
+  },
+  {
+   "name": "entryX и entryY",
+   "kind": "concept",
+   "attrs": {
+    "ru": "точка входа связи относительно рамки 0..1"
+   }
+  },
+  {
+   "name": "orthogonalEdgeStyle",
+   "kind": "concept",
+   "attrs": {
+    "ru": "ортогональная трассировка связи"
+   }
+  },
+  {
+   "name": "edgeStyle",
+   "kind": "concept",
+   "attrs": {
+    "ru": "правило трассировки связи"
+   }
+  },
+  {
+   "name": "rounded",
+   "kind": "concept",
+   "attrs": {
+    "ru": "скругление углов фигуры"
+   }
+  },
+  {
+   "name": "htmlLabel",
+   "kind": "concept",
+   "attrs": {
+    "ru": "HTML-подпись ячейки"
+   }
+  },
+  {
+   "name": "mxGraph",
+   "kind": "concept",
+   "attrs": {
+    "ru": "библиотека отрисовки графа"
+   }
+  },
+  {
+   "name": "draw.io",
+   "kind": "tool",
+   "attrs": {
+    "ru": "редактор диаграмм diagrams.net"
+   }
+  },
+  {
+   "name": "draw.io Desktop",
+   "kind": "tool",
+   "attrs": {
+    "ru": "десктопная сборка drawio на Electron"
+   }
+  },
+  {
+   "name": "библиотека uml25",
+   "kind": "concept",
+   "attrs": {
+    "ru": "фигуры UML 2.5 в drawio"
+   }
+  },
+  {
+   "name": "библиотека C4",
+   "kind": "concept",
+   "attrs": {
+    "ru": "фигуры C4 model в drawio"
+   }
+  },
+  {
+   "name": "библиотека electrical",
+   "kind": "concept",
+   "attrs": {
+    "ru": "электрические символы drawio"
+   }
+  },
+  {
+   "name": "библиотека ГОСТ ЕСКД",
+   "kind": "concept",
+   "attrs": {
+    "ru": "фигуры по ГОСТ 2.7xx"
+   }
+  },
+  {
+   "name": "импорт Mermaid",
+   "kind": "concept",
+   "attrs": {
+    "ru": "преобразование Mermaid в mxGraph"
+   }
+  },
+  {
+   "name": "экспорт SVG",
+   "kind": "concept",
+   "attrs": {
+    "ru": "векторный экспорт схемы"
+   }
+  },
+  {
+   "name": "экспорт PNG",
+   "kind": "concept",
+   "attrs": {
+    "ru": "растровый экспорт схемы"
+   }
+  },
+  {
+   "name": "экспорт PDF",
+   "kind": "concept",
+   "attrs": {
+    "ru": "печатный экспорт схемы"
+   }
+  },
+  {
+   "name": "слой Page-1",
+   "kind": "concept",
+   "attrs": {
+    "ru": "слой по умолчанию с parent=0"
+   }
+  },
+  {
+   "name": "group",
+   "kind": "concept",
+   "attrs": {
+    "ru": "группировка ячеек"
+   }
+  },
+  {
+   "name": "swimlane",
+   "kind": "concept",
+   "attrs": {
+    "ru": "дорожка процесса"
+   }
+  },
+  {
+   "name": "container",
+   "kind": "concept",
+   "attrs": {
+    "ru": "фигура-контейнер"
+   }
+  },
+  {
+   "name": "mxPoint",
+   "kind": "concept",
+   "attrs": {
+    "ru": "точка геометрии дуги связи"
+   }
+  }
+ ],
+ "relations": [
+  {
+   "from": "mxfile",
+   "rel": "содержит",
+   "to": "diagram",
+   "confidence": 0.99
+  },
+  {
+   "from": "diagram",
+   "rel": "содержит",
+   "to": "mxGraphModel",
+   "confidence": 0.99
+  },
+  {
+   "from": "mxGraphModel",
+   "rel": "содержит",
+   "to": "root",
+   "confidence": 0.99
+  },
+  {
+   "from": "root",
+   "rel": "содержит",
+   "to": "mxCell",
+   "confidence": 0.98
+  },
+  {
+   "from": "root",
+   "rel": "содержит",
+   "to": "layer",
+   "confidence": 0.98
+  },
+  {
+   "from": "layer",
+   "rel": "содержит",
+   "to": "vertex",
+   "confidence": 0.97
+  },
+  {
+   "from": "layer",
+   "rel": "содержит",
+   "to": "edge",
+   "confidence": 0.97
+  },
+  {
+   "from": "layer",
+   "rel": "описывается в",
+   "to": "слой Page-1",
+   "confidence": 0.9
+  },
+  {
+   "from": "mxCell",
+   "rel": "использует",
+   "to": "mxGeometry",
+   "confidence": 0.97
+  },
+  {
+   "from": "mxGeometry",
+   "rel": "содержит",
+   "to": "mxPoint",
+   "confidence": 0.92
+  },
+  {
+   "from": "mxCell",
+   "rel": "использует",
+   "to": "style",
+   "confidence": 0.98
+  },
+  {
+   "from": "vertex",
+   "rel": "описывается в",
+   "to": "mxCell",
+   "confidence": 0.95
+  },
+  {
+   "from": "edge",
+   "rel": "описывается в",
+   "to": "mxCell",
+   "confidence": 0.95
+  },
+  {
+   "from": "edge",
+   "rel": "соединяет с",
+   "to": "vertex",
+   "confidence": 0.95
+  },
+  {
+   "from": "style",
+   "rel": "задаёт",
+   "to": "rounded",
+   "confidence": 0.9
+  },
+  {
+   "from": "style",
+   "rel": "задаёт",
+   "to": "htmlLabel",
+   "confidence": 0.9
+  },
+  {
+   "from": "style",
+   "rel": "задаёт",
+   "to": "edgeStyle",
+   "confidence": 0.9
+  },
+  {
+   "from": "edgeStyle",
+   "rel": "задаёт",
+   "to": "orthogonalEdgeStyle",
+   "confidence": 0.95
+  },
+  {
+   "from": "orthogonalEdgeStyle",
+   "rel": "рисует",
+   "to": "edge",
+   "confidence": 0.9
+  },
+  {
+   "from": "style",
+   "rel": "задаёт",
+   "to": "exitX и exitY",
+   "confidence": 0.9
+  },
+  {
+   "from": "style",
+   "rel": "задаёт",
+   "to": "entryX и entryY",
+   "confidence": 0.9
+  },
+  {
+   "from": "exitX и exitY",
+   "rel": "описывает",
+   "to": "edge",
+   "confidence": 0.9
+  },
+  {
+   "from": "entryX и entryY",
+   "rel": "описывает",
+   "to": "edge",
+   "confidence": 0.9
+  },
+  {
+   "from": "draw.io",
+   "rel": "использует",
+   "to": "mxGraph",
+   "confidence": 0.98
+  },
+  {
+   "from": "draw.io",
+   "rel": "использует",
+   "to": "mxfile",
+   "confidence": 0.97
+  },
+  {
+   "from": "draw.io Desktop",
+   "rel": "содержит",
+   "to": "draw.io",
+   "confidence": 0.95
+  },
+  {
+   "from": "draw.io",
+   "rel": "содержит",
+   "to": "библиотека uml25",
+   "confidence": 0.93
+  },
+  {
+   "from": "draw.io",
+   "rel": "содержит",
+   "to": "библиотека C4",
+   "confidence": 0.9
+  },
+  {
+   "from": "draw.io",
+   "rel": "содержит",
+   "to": "библиотека electrical",
+   "confidence": 0.9
+  },
+  {
+   "from": "draw.io",
+   "rel": "содержит",
+   "to": "библиотека ГОСТ ЕСКД",
+   "confidence": 0.88
+  },
+  {
+   "from": "draw.io",
+   "rel": "поддерживает",
+   "to": "импорт Mermaid",
+   "confidence": 0.93
+  },
+  {
+   "from": "draw.io",
+   "rel": "поддерживает",
+   "to": "group",
+   "confidence": 0.9
+  },
+  {
+   "from": "draw.io",
+   "rel": "поддерживает",
+   "to": "swimlane",
+   "confidence": 0.9
+  },
+  {
+   "from": "draw.io",
+   "rel": "поддерживает",
+   "to": "container",
+   "confidence": 0.88
+  },
+  {
+   "from": "draw.io",
+   "rel": "поддерживает",
+   "to": "экспорт SVG",
+   "confidence": 0.95
+  },
+  {
+   "from": "draw.io",
+   "rel": "поддерживает",
+   "to": "экспорт PNG",
+   "confidence": 0.95
+  },
+  {
+   "from": "draw.io",
+   "rel": "поддерживает",
+   "to": "экспорт PDF",
+   "confidence": 0.9
+  },
+  {
+   "from": "экспорт SVG",
+   "rel": "требует",
+   "to": "vertex",
+   "confidence": 0.7
+  },
+  {
+   "from": "импорт Mermaid",
+   "rel": "создаёт",
+   "to": "mxGraphModel",
+   "confidence": 0.85
+  },
+  {
+   "from": "group",
+   "rel": "входит в",
+   "to": "layer",
+   "confidence": 0.7
+  }
+ ]
+}

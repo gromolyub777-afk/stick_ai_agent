@@ -1,0 +1,279 @@
+/* brain · граф знаний — кнопка-мозг + полноэкранный граф.
+   Палитра стика: базальт / слоновая кость / золото. */
+#brainBtn{
+  position:fixed; left:0; top:0; width:188px; height:188px; z-index:900;
+  cursor:grab; touch-action:none; will-change:transform;
+  filter:drop-shadow(0 0 24px rgba(201,162,75,.15));
+  user-select:none; -webkit-user-select:none;
+}
+#brainBtn.dragging{cursor:grabbing}
+#brainBtn{overflow:visible}
+#brainBtn canvas{display:block;position:absolute;left:-48px;top:-48px;
+  width:calc(100% + 96px);height:calc(100% + 96px);overflow:visible;pointer-events:none}
+#brainBtn.ping{animation:brainPing .5s cubic-bezier(.2,.7,.2,1)}
+@keyframes brainPing{
+  0%{filter:drop-shadow(0 0 24px rgba(201,162,75,.15))}
+  35%{filter:drop-shadow(0 0 42px rgba(232,200,119,.42))}
+  100%{filter:drop-shadow(0 0 24px rgba(201,162,75,.15))}
+}
+#brainBtn .bhint{
+  position:absolute; left:50%; bottom:2px; transform:translateX(-50%);
+  font:500 8.5px/1 var(--mono); letter-spacing:.16em; text-transform:uppercase;
+  color:rgba(237,230,214,.0); transition:color .25s; pointer-events:none; white-space:nowrap;
+}
+#brainBtn:hover .bhint{color:rgba(237,230,214,.38)}
+#brainBtn .bhint.show{color:rgba(232,200,119,.92); opacity:1}
+
+/* ─── оверлей: весь экран ─── */
+.kgScrim{
+  position:fixed; inset:0; z-index:1000; display:none;
+  background:rgba(8,10,8,.72); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+}
+.kgScrim.open{display:block}
+.kgPanel{
+  position:absolute; inset:0; display:flex; flex-direction:column;
+  background:
+    radial-gradient(90% 60% at 70% -10%, rgba(201,162,75,.06), transparent 60%),
+    radial-gradient(70% 60% at 8% 110%, rgba(201,162,75,.04), transparent 60%),
+    #0f120f;
+  animation:kgIn .35s cubic-bezier(.16,1,.3,1);
+}
+@keyframes kgIn{from{opacity:0;filter:blur(5px)}}
+.kgHead{
+  display:flex; align-items:center; gap:12px; padding:12px 18px; flex:0 0 auto;
+  border-bottom:1px solid rgba(201,162,75,.16); flex-wrap:wrap;
+  background:rgba(18,21,19,.6);
+}
+.kgHead .ttl{display:flex; flex-direction:column; gap:3px; margin-right:auto; min-width:0}
+.kgHead .ttl b{font:600 15px/1.15 var(--sans); color:var(--ivory); letter-spacing:.01em; white-space:nowrap}
+.kgHead .ttl span{font:500 9px/1 var(--mono); letter-spacing:.18em; text-transform:uppercase; color:rgba(201,162,75,.62)}
+.kgSel{
+  display:flex; align-items:center; gap:7px; height:32px; padding:0 9px;
+  border:1px solid rgba(201,162,75,.28); border-radius:8px; background:rgba(201,162,75,.05);
+}
+.kgSel label{font:500 8.5px/1 var(--mono); letter-spacing:.14em; text-transform:uppercase; color:rgba(237,230,214,.5)}
+.kgSel select{
+  appearance:none; border:0; outline:0; background:transparent; color:#e8c877;
+  font:600 12px/1 var(--sans); padding-right:13px; cursor:pointer; max-width:190px;
+  background-image:linear-gradient(45deg,transparent 50%,rgba(201,162,75,.6) 50%),
+                   linear-gradient(135deg,rgba(201,162,75,.6) 50%,transparent 50%);
+  background-position:calc(100% - 5px) 55%,calc(100% - 1px) 55%;
+  background-size:4px 4px,4px 4px; background-repeat:no-repeat;
+}
+.kgSel select option{background:#14110c;color:var(--ivory)}
+.kgBtn{
+  height:32px; padding:0 13px; border-radius:8px; cursor:pointer; border:1px solid transparent;
+  font:600 11px/1 var(--sans); letter-spacing:.05em; display:inline-flex; align-items:center; gap:6px;
+  transition:.18s ease; white-space:nowrap;
+}
+.kgBtn.gold{background:linear-gradient(180deg,#e2c47b,#c9a24b); color:#1b150a}
+.kgBtn.gold:hover{filter:brightness(1.07)}
+.kgBtn.gold:disabled{filter:grayscale(.4) brightness(.75); cursor:progress}
+.kgBtn.ghost{background:transparent; border-color:rgba(237,230,214,.18); color:rgba(237,230,214,.62)}
+.kgBtn.ghost:hover{color:var(--ivory); border-color:rgba(237,230,214,.34)}
+.kgBtn.ghost[aria-pressed="true"]{color:#e8c877; border-color:rgba(201,162,75,.5); background:rgba(201,162,75,.08)}
+.kgBadge{
+  display:inline-flex; align-items:center; gap:6px; height:24px; padding:0 9px; border-radius:6px;
+  font:600 9px/1 var(--mono); letter-spacing:.12em; text-transform:uppercase;
+  color:#e8c877; background:rgba(201,162,75,.10); border:1px solid rgba(201,162,75,.3);
+}
+button.kgBadge{cursor:pointer; font-family:var(--mono); transition:filter .15s, transform .15s}
+button.kgBadge:hover{filter:brightness(1.18)}
+button.kgBadge:active{transform:scale(.97)}
+button.kgBadge:disabled{opacity:.6; cursor:progress}
+.kgBadge i{width:5px;height:5px;border-radius:50%;background:#e8c877;box-shadow:0 0 8px rgba(232,200,119,.9)}
+.kgBadge.live{color:#9fd4a8;border-color:rgba(120,190,130,.4);background:rgba(120,190,130,.09)}
+.kgBadge.live i{background:#9fd4a8}
+
+.kgBody{position:relative; flex:1 1 auto; min-height:0; display:flex}
+.kgCanvasWrap{position:relative; flex:1 1 auto; min-width:0; cursor:crosshair; overflow:hidden}
+.kgCanvasWrap canvas{display:block;width:100%;height:100%}
+.kgState{
+  position:absolute; left:16px; top:12px; display:flex; align-items:center; gap:8px;
+  font:500 9.5px/1 var(--mono); letter-spacing:.1em; text-transform:uppercase;
+  color:rgba(237,230,214,.5); pointer-events:none;
+}
+.kgState i{width:6px;height:6px;border-radius:50%;background:#c9a24b;box-shadow:0 0 10px rgba(201,162,75,.8)}
+.kgState.busy i{animation:kgPulse 1s ease-in-out infinite}
+@keyframes kgPulse{50%{opacity:.25;transform:scale(.7)}}
+.kgSearch{
+  position:absolute; right:14px; top:10px; display:flex; align-items:center; gap:6px;
+  height:30px; padding:0 10px; border-radius:8px; z-index:3;
+  border:1px solid rgba(237,230,214,.14); background:rgba(14,16,14,.8);
+}
+.kgSearch input{
+  width:180px; border:0; outline:0; background:transparent; color:var(--ivory);
+  font:500 12px/1 var(--sans);
+}
+.kgSearch input::placeholder{color:rgba(237,230,214,.3)}
+.kgSearch kbd{font:500 9px/1 var(--mono); color:rgba(237,230,214,.32); border:1px solid rgba(237,230,214,.16); border-radius:4px; padding:2px 4px}
+
+/* панель настроек графа (сила / подписи / порог зума) */
+.kgCfg{
+  position:absolute; right:14px; top:52px; width:244px; z-index:5; display:none;
+  flex-direction:column; gap:9px; padding:13px 14px; border-radius:12px;
+  border:1px solid rgba(201,162,75,.3); background:rgba(13,16,14,.94);
+  backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+  box-shadow:0 22px 50px rgba(0,0,0,.6);
+}
+.kgCfg.open{display:flex}
+/* панель глубокого поиска */
+.kgWeb{
+  position:absolute; right:14px; top:52px; width:330px; z-index:6; display:none;
+  flex-direction:column; gap:8px; padding:13px 14px 12px; border-radius:12px;
+  border:1px solid rgba(201,162,75,.3); background:rgba(13,16,14,.96);
+  backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+  box-shadow:0 22px 50px rgba(0,0,0,.6);
+}
+.kgWeb.open{display:flex}
+.kgWeb .dh{font:600 10px/1 var(--mono); letter-spacing:.14em; text-transform:uppercase;
+  color:rgba(201,162,75,.75)}
+.kgWi{width:100%; padding:8px 10px; border-radius:9px; outline:none;
+  border:1px solid rgba(255,255,255,.12); background:rgba(0,0,0,.34);
+  color:#ece6d6; font:400 11.5px/1.3 var(--sans)}
+.kgWi:focus{border-color:rgba(201,162,75,.5)}
+.kgWrow{display:flex; align-items:center; gap:7px}
+.kgWrow select{padding:5px 6px; border-radius:7px; border:1px solid rgba(255,255,255,.12);
+  background:rgba(0,0,0,.34); color:#e8e2d2; font:400 10px/1 var(--mono)}
+.kgWchk{display:flex; align-items:center; gap:5px; font:400 10px/1 var(--mono);
+  color:rgba(237,230,214,.66); cursor:pointer; user-select:none}
+.kgWchk input{accent-color:#c9a24b; width:12px; height:12px}
+.kgWrow .kgBtn{margin-left:auto}
+.kgWres{display:flex; flex-direction:column; gap:5px; max-height:260px; overflow:auto}
+.kgWp{display:block; padding:6px 8px; border-radius:8px; text-decoration:none;
+  border:1px solid rgba(255,255,255,.07); background:rgba(255,255,255,.03)}
+.kgWp:hover{border-color:rgba(201,162,75,.35); background:rgba(201,162,75,.08)}
+.kgWp b{display:block; font:600 10.5px/1.35 var(--sans); color:#e9e3d3;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.kgWp span{display:block; font:400 9.5px/1.35 var(--mono); color:rgba(237,230,214,.45);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.kgWp.bad{opacity:.5}
+.kgWsum{font:400 10px/1.45 var(--mono); color:#e8c877; padding-top:2px}
+.kgWtop{font:400 9.5px/1.5 var(--mono); color:rgba(237,230,214,.5);
+  max-height:52px; overflow:hidden}
+
+/* панель предметных областей графа */
+.kgDom{
+  position:absolute; right:14px; top:52px; width:290px; z-index:6; display:none;
+  flex-direction:column; gap:8px; padding:13px 14px 11px; border-radius:12px;
+  border:1px solid rgba(201,162,75,.3); background:rgba(13,16,14,.95);
+  backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+  box-shadow:0 22px 50px rgba(0,0,0,.6);
+}
+.kgDom.open{display:flex}
+.kgDom .dh{font:600 10px/1 var(--mono); letter-spacing:.14em; text-transform:uppercase;
+  color:rgba(201,162,75,.75)}
+.kgDomList{display:flex; flex-direction:column; gap:6px}
+.kgDomRow{display:flex; align-items:center; gap:9px; padding:7px 9px; border-radius:9px;
+  background:rgba(255,255,255,.035); border:1px solid transparent}
+.kgDomRow.done{background:rgba(201,162,75,.1); border-color:rgba(201,162,75,.28)}
+.kgDomRow .t{flex:1; min-width:0}
+.kgDomRow .t b{display:block; font:600 11.5px/1.3 var(--sans); color:#ece6d6; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis}
+.kgDomRow .t span{display:block; font:400 10px/1.35 var(--mono); color:rgba(237,230,214,.46)}
+.kgDomRow button{flex:0 0 auto; padding:5px 9px; border-radius:7px; cursor:pointer;
+  border:1px solid rgba(201,162,75,.38); background:rgba(201,162,75,.12);
+  font:600 10px/1 var(--mono); letter-spacing:.06em; color:#e8c877; text-transform:uppercase}
+.kgDomRow button:hover{background:rgba(201,162,75,.24)}
+.kgDomRow button[disabled]{opacity:.45; cursor:default}
+.kgDomMsg{min-height:12px; font:400 10px/1.4 var(--mono); color:rgba(237,230,214,.55)}
+.kgCfg .cg{display:flex; align-items:center; justify-content:space-between; gap:10px;
+  font:500 10.5px/1.25 var(--sans); color:rgba(237,230,214,.72)}
+.kgCfg .cg b{font:600 11px/1 var(--mono); color:#e8c877}
+.kgCfg input[type=range]{
+  -webkit-appearance:none; appearance:none; width:100%; height:3px; border-radius:3px;
+  background:rgba(237,230,214,.16); outline:0; cursor:pointer;
+}
+.kgCfg input[type=range]::-webkit-slider-thumb{
+  -webkit-appearance:none; width:13px; height:13px; border-radius:50%;
+  background:linear-gradient(180deg,#f0d99a,#c9a24b); border:1px solid rgba(255,240,200,.6);
+  box-shadow:0 0 10px rgba(201,162,75,.5); cursor:pointer;
+}
+.kgCfg input[type=range]::-moz-range-thumb{
+  width:12px; height:12px; border:1px solid rgba(255,240,200,.6); border-radius:50%;
+  background:#e2c47b; cursor:pointer;
+}
+.kgCfg input[type=range]:disabled{cursor:default}
+.kgSw{
+  position:relative; width:34px; height:18px; border-radius:10px; padding:0;
+  border:1px solid rgba(237,230,214,.22); background:rgba(0,0,0,.35); cursor:pointer;
+  transition:.2s ease; flex:0 0 auto;
+}
+.kgSw i{position:absolute; left:2px; top:2px; width:12px; height:12px; border-radius:50%;
+  background:rgba(237,230,214,.5); transition:.2s ease}
+.kgSw.on{background:rgba(201,162,75,.22); border-color:rgba(201,162,75,.6)}
+.kgSw.on i{left:18px; background:#e8c877; box-shadow:0 0 8px rgba(232,200,119,.8)}
+.cfgFoot{display:flex; justify-content:space-between; gap:8px; margin-top:2px;
+  font:500 9px/1 var(--mono); letter-spacing:.06em; color:rgba(237,230,214,.4)}
+.kgCfg #cfgReset{height:28px; font-size:10.5px; justify-content:center; margin-top:2px}
+
+.kgTip{
+  position:absolute; pointer-events:none; z-index:6; max-width:280px;
+  padding:7px 10px; border-radius:8px; border:1px solid rgba(201,162,75,.28);
+  background:rgba(13,15,13,.96); color:var(--ivory); font:500 11.5px/1.35 var(--sans);
+  box-shadow:0 14px 34px rgba(0,0,0,.55); opacity:0; transition:opacity .12s;
+}
+.kgTip small{display:block; margin-top:3px; color:rgba(237,230,214,.5); font:400 9.5px/1.3 var(--mono); letter-spacing:.04em}
+
+/* карточка узла */
+.kgCard{
+  flex:0 0 320px; border-left:1px solid rgba(201,162,75,.14);
+  background:rgba(16,19,17,.72); display:none; flex-direction:column; min-height:0;
+}
+.kgCard.open{display:flex}
+.kgCard .ch{display:flex; align-items:flex-start; gap:8px; padding:13px 14px 10px; border-bottom:1px solid rgba(201,162,75,.1)}
+.kgCard .ch b{font:600 14px/1.25 var(--sans); color:var(--ivory); word-break:break-word}
+.kgCard .ch span{display:block; margin-top:3px; font:500 9px/1 var(--mono); letter-spacing:.12em; text-transform:uppercase; color:rgba(201,162,75,.6)}
+.kgCard .ch button{margin-left:auto; background:none;border:0;color:rgba(237,230,214,.5);cursor:pointer;font-size:15px;line-height:1;padding:2px}
+.kgCard .cb{padding:11px 14px; overflow:auto; flex:1 1 auto; min-height:0}
+.kgCard .cb h5{font:600 9px/1 var(--mono); letter-spacing:.14em; text-transform:uppercase; color:rgba(237,230,214,.42); margin:12px 0 6px}
+.kgCard .cb h5:first-child{margin-top:0}
+.kgCard .kv{display:flex; justify-content:space-between; gap:10px; font:500 11.5px/1.7 var(--sans); color:rgba(237,230,214,.72)}
+.kgCard .kv b{color:var(--ivory); font-weight:600}
+.kgEdge{display:flex; align-items:center; gap:6px; padding:5px 0; border-bottom:1px dashed rgba(237,230,214,.07); font:500 11.5px/1.35 var(--sans); color:rgba(237,230,214,.78)}
+.kgEdge em{font-style:normal; color:#c9a24b}
+.kgEdge .dot{width:3px;height:3px;border-radius:50%;background:rgba(201,162,75,.55);flex:0 0 auto}
+.kgEdge .no{margin-left:auto; background:none;border:0;color:rgba(237,230,214,.28);cursor:pointer;font:500 10px/1 var(--mono);padding:2px 4px;border-radius:4px}
+.kgEdge .no:hover{color:#e08a7a;background:rgba(224,138,122,.08)}
+.kgCard .cf{display:flex; gap:6px; padding:10px 14px; border-top:1px solid rgba(201,162,75,.1); flex:0 0 auto}
+.kgCard .cf .kgBtn{height:28px;font-size:10.5px;flex:1;justify-content:center}
+
+/* debug-панель */
+.kgDebug{
+  flex:0 0 auto; display:none; border-top:1px solid rgba(201,162,75,.16);
+  background:rgba(13,15,13,.85); max-height:44vh; min-height:0;
+}
+.kgDebug.open{display:flex; flex-direction:column}
+.kgDebug .dh{display:flex; align-items:center; gap:8px; padding:9px 16px; flex-wrap:wrap}
+.kgDebug .dh input{
+  flex:1 1 260px; min-width:0; height:30px; padding:0 11px; border-radius:7px;
+  border:1px solid rgba(237,230,214,.16); background:rgba(0,0,0,.25); color:var(--ivory);
+  font:500 12px/1 var(--sans); outline:0;
+}
+.kgDebug .dh input:focus{border-color:rgba(201,162,75,.45)}
+.kgDebug .dh .kgBtn{height:30px}
+.kgDebugOut{padding:0 16px 12px; overflow:auto; min-height:0}
+.kgDebugOut .dtxt{
+  white-space:pre-wrap; font:400 11.5px/1.55 var(--mono); color:rgba(237,230,214,.82);
+  background:rgba(0,0,0,.22); border:1px solid rgba(237,230,214,.08); border-radius:8px;
+  padding:10px 12px; max-height:22vh; overflow:auto;
+}
+.kgDebugOut .dnote{display:flex; gap:10px; flex-wrap:wrap; margin-top:8px; font:500 9.5px/1 var(--mono); letter-spacing:.08em; text-transform:uppercase; color:rgba(237,230,214,.42)}
+.kgDebugOut .dnote b{color:#c9a24b; font-weight:600}
+
+.kgFoot{
+  display:flex; gap:16px; align-items:center; padding:7px 18px; flex:0 0 auto;
+  border-top:1px solid rgba(201,162,75,.1); font:500 9.5px/1.2 var(--mono);
+  letter-spacing:.09em; text-transform:uppercase; color:rgba(237,230,214,.38); flex-wrap:wrap;
+}
+.kgFoot b{color:rgba(201,162,75,.75); font-weight:500}
+.kgFoot .right{margin-left:auto; display:flex; gap:14px}
+.kgFoot #kgInjDetail{font-style:normal; color:rgba(201,162,75,.55)}
+
+@media (max-width:760px){
+  .kgCard{position:absolute; right:0; top:0; bottom:0; width:min(88vw,320px); z-index:7; background:#101311; box-shadow:-20px 0 50px rgba(0,0,0,.5)}
+  .kgSearch{display:none}
+  #brainBtn{width:150px;height:150px}
+  .kgHead{gap:8px;padding:9px 12px}
+  .kgHead .ttl span{display:none}
+}

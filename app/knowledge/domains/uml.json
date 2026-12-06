@@ -1,0 +1,330 @@
+{
+ "id": "uml",
+ "title": "UML и нотации проектирования",
+ "about": "Нотации: UML 2.5 (классы, компоненты), C4, ER, BPMN; правила чтения связей и кратностей.",
+ "entities": [
+  {
+   "name": "UML 2.5",
+   "kind": "concept",
+   "attrs": {
+    "ru": "язык моделирования"
+   }
+  },
+  {
+   "name": "диаграмма классов",
+   "kind": "concept",
+   "attrs": {
+    "ru": "class diagram"
+   }
+  },
+  {
+   "name": "класс",
+   "kind": "concept",
+   "attrs": {
+    "ru": "classifier"
+   }
+  },
+  {
+   "name": "интерфейс",
+   "kind": "concept",
+   "attrs": {
+    "ru": "interface"
+   }
+  },
+  {
+   "name": "ассоциация",
+   "kind": "concept",
+   "attrs": {
+    "ru": "association"
+   }
+  },
+  {
+   "name": "агрегация",
+   "kind": "concept",
+   "attrs": {
+    "ru": "aggregation, полый ромб"
+   }
+  },
+  {
+   "name": "композиция",
+   "kind": "concept",
+   "attrs": {
+    "ru": "composition, закрашенный ромб"
+   }
+  },
+  {
+   "name": "обобщение",
+   "kind": "concept",
+   "attrs": {
+    "ru": "наследование, пустой треугольник"
+   }
+  },
+  {
+   "name": "зависимость",
+   "kind": "concept",
+   "attrs": {
+    "ru": "dependency, пунктир"
+   }
+  },
+  {
+   "name": "реализация",
+   "kind": "concept",
+   "attrs": {
+    "ru": "implements, пунктир с треугольником"
+   }
+  },
+  {
+   "name": "кратность",
+   "kind": "concept",
+   "attrs": {
+    "ru": "multiplicity 1..*"
+   }
+  },
+  {
+   "name": "роль связи",
+   "kind": "concept",
+   "attrs": {
+    "ru": "role у конца ассоциации"
+   }
+  },
+  {
+   "name": "навигабельность",
+   "kind": "concept",
+   "attrs": {
+    "ru": "стрелка открытой стрелки на конце"
+   }
+  },
+  {
+   "name": "C4 model",
+   "kind": "concept",
+   "attrs": {
+    "ru": "модель архитектуры Саймона Брауна"
+   }
+  },
+  {
+   "name": "контекстная диаграмма C4",
+   "kind": "concept",
+   "attrs": {
+    "ru": "System Context"
+   }
+  },
+  {
+   "name": "диаграмма контейнеров C4",
+   "kind": "concept",
+   "attrs": {
+    "ru": "Container diagram"
+   }
+  },
+  {
+   "name": "диаграмма компонентов C4",
+   "kind": "concept",
+   "attrs": {
+    "ru": "Component diagram"
+   }
+  },
+  {
+   "name": "ER-диаграмма",
+   "kind": "concept",
+   "attrs": {
+    "ru": "сущность-связь"
+   }
+  },
+  {
+   "name": "нотация Crow's Foot",
+   "kind": "concept",
+   "attrs": {
+    "ru": "птичья лапка для ER"
+   }
+  },
+  {
+   "name": "BPMN 2.0",
+   "kind": "concept",
+   "attrs": {
+    "ru": "нотация бизнес-процессов"
+   }
+  },
+  {
+   "name": "шлюз BPMN",
+   "kind": "concept",
+   "attrs": {
+    "ru": "gateway"
+   }
+  },
+  {
+   "name": "пул и дорожка BPMN",
+   "kind": "concept",
+   "attrs": {
+    "ru": "pool, lane"
+   }
+  },
+  {
+   "name": "диаграмма компонентов UML",
+   "kind": "concept",
+   "attrs": {
+    "ru": "component diagram"
+   }
+  },
+  {
+   "name": "диаграмма последовательности",
+   "kind": "concept",
+   "attrs": {
+    "ru": "sequence diagram"
+   }
+  },
+  {
+   "name": "ЕСКД",
+   "kind": "concept",
+   "attrs": {
+    "ru": "единая система конструкторской документации"
+   }
+  },
+  {
+   "name": "наследование",
+   "kind": "concept",
+   "attrs": {
+    "ru": "inheritance"
+   }
+  },
+  {
+   "name": "использование",
+   "kind": "concept",
+   "attrs": {
+    "ru": "usage"
+   }
+  }
+ ],
+ "relations": [
+  {
+   "from": "UML 2.5",
+   "rel": "содержит",
+   "to": "диаграмма классов",
+   "confidence": 0.97
+  },
+  {
+   "from": "UML 2.5",
+   "rel": "содержит",
+   "to": "диаграмма компонентов UML",
+   "confidence": 0.95
+  },
+  {
+   "from": "UML 2.5",
+   "rel": "содержит",
+   "to": "диаграмма последовательности",
+   "confidence": 0.95
+  },
+  {
+   "from": "диаграмма классов",
+   "rel": "содержит",
+   "to": "класс",
+   "confidence": 0.97
+  },
+  {
+   "from": "диаграмма классов",
+   "rel": "содержит",
+   "to": "интерфейс",
+   "confidence": 0.95
+  },
+  {
+   "from": "ассоциация",
+   "rel": "связывает",
+   "to": "класс",
+   "confidence": 0.95
+  },
+  {
+   "from": "агрегация",
+   "rel": "является видом",
+   "to": "ассоциация",
+   "confidence": 0.95
+  },
+  {
+   "from": "композиция",
+   "rel": "является видом",
+   "to": "агрегация",
+   "confidence": 0.95
+  },
+  {
+   "from": "ассоциация",
+   "rel": "дополняется",
+   "to": "кратность",
+   "confidence": 0.95
+  },
+  {
+   "from": "ассоциация",
+   "rel": "дополняется",
+   "to": "роль связи",
+   "confidence": 0.92
+  },
+  {
+   "from": "ассоциация",
+   "rel": "дополняется",
+   "to": "навигабельность",
+   "confidence": 0.9
+  },
+  {
+   "from": "обобщение",
+   "rel": "означает",
+   "to": "наследование",
+   "confidence": 0.97
+  },
+  {
+   "from": "реализация",
+   "rel": "означает",
+   "to": "интерфейс",
+   "confidence": 0.95
+  },
+  {
+   "from": "зависимость",
+   "rel": "означает",
+   "to": "использование",
+   "confidence": 0.9
+  },
+  {
+   "from": "C4 model",
+   "rel": "содержит",
+   "to": "контекстная диаграмма C4",
+   "confidence": 0.97
+  },
+  {
+   "from": "C4 model",
+   "rel": "содержит",
+   "to": "диаграмма контейнеров C4",
+   "confidence": 0.97
+  },
+  {
+   "from": "C4 model",
+   "rel": "содержит",
+   "to": "диаграмма компонентов C4",
+   "confidence": 0.95
+  },
+  {
+   "from": "диаграмма контейнеров C4",
+   "rel": "уточняет",
+   "to": "контекстная диаграмма C4",
+   "confidence": 0.9
+  },
+  {
+   "from": "диаграмма компонентов C4",
+   "rel": "уточняет",
+   "to": "диаграмма контейнеров C4",
+   "confidence": 0.9
+  },
+  {
+   "from": "ER-диаграмма",
+   "rel": "использует",
+   "to": "нотация Crow's Foot",
+   "confidence": 0.92
+  },
+  {
+   "from": "BPMN 2.0",
+   "rel": "содержит",
+   "to": "шлюз BPMN",
+   "confidence": 0.95
+  },
+  {
+   "from": "BPMN 2.0",
+   "rel": "содержит",
+   "to": "пул и дорожка BPMN",
+   "confidence": 0.95
+  }
+ ]
+}

@@ -1,0 +1,474 @@
+{
+ "id": "multisim",
+ "title": "Multisim и SPICE",
+ "about": "Виды анализа, источники, инструменты, соответствие компонентов Multisim и SPICE-примитивов.",
+ "entities": [
+  {
+   "name": "Multisim",
+   "kind": "tool",
+   "attrs": {
+    "ru": "среда схемотехнического моделирования NI"
+   }
+  },
+  {
+   "name": "SPICE",
+   "kind": "concept",
+   "attrs": {
+    "ru": "симулятор аналоговых цепей"
+   }
+  },
+  {
+   "name": "netlist",
+   "kind": "concept",
+   "attrs": {
+    "ru": "список соединений"
+   }
+  },
+  {
+   "name": "DC Operating Point",
+   "kind": "concept",
+   "attrs": {
+    "ru": "расчёт рабочей точки"
+   }
+  },
+  {
+   "name": "AC Sweep",
+   "kind": "concept",
+   "attrs": {
+    "ru": "частотный анализ"
+   }
+  },
+  {
+   "name": "Transient Analysis",
+   "kind": "concept",
+   "attrs": {
+    "ru": "анализ переходных процессов"
+   }
+  },
+  {
+   "name": "DC Sweep",
+   "kind": "concept",
+   "attrs": {
+    "ru": "развёртка источника"
+   }
+  },
+  {
+   "name": "Parameter Sweep",
+   "kind": "concept",
+   "attrs": {
+    "ru": "перебор параметра"
+   }
+  },
+  {
+   "name": "Noise Analysis",
+   "kind": "concept",
+   "attrs": {
+    "ru": "шумовой анализ"
+   }
+  },
+  {
+   "name": "Distortion Analysis",
+   "kind": "concept",
+   "attrs": {
+    "ru": "анализ искажений"
+   }
+  },
+  {
+   "name": "Temperature Sweep",
+   "kind": "concept",
+   "attrs": {
+    "ru": "температурная развёртка"
+   }
+  },
+  {
+   "name": "источник DC",
+   "kind": "concept",
+   "attrs": {
+    "ru": "Vdc/Idc"
+   }
+  },
+  {
+   "name": "источник SIN",
+   "kind": "concept",
+   "attrs": {
+    "ru": "синусоидальный источник"
+   }
+  },
+  {
+   "name": "источник PULSE",
+   "kind": "concept",
+   "attrs": {
+    "ru": "импульсный источник"
+   }
+  },
+  {
+   "name": "источник AC",
+   "kind": "concept",
+   "attrs": {
+    "ru": "источник для AC-анализа"
+   }
+  },
+  {
+   "name": "мультиметр",
+   "kind": "tool",
+   "attrs": {
+    "ru": "измерительный прибор"
+   }
+  },
+  {
+   "name": "осциллограф",
+   "kind": "tool",
+   "attrs": {
+    "ru": "прибор времени"
+   }
+  },
+  {
+   "name": "плоттер Боде",
+   "kind": "tool",
+   "attrs": {
+    "ru": "АЧХ/ФЧХ"
+   }
+  },
+  {
+   "name": "пробник",
+   "kind": "concept",
+   "attrs": {
+    "ru": "probe"
+   }
+  },
+  {
+   "name": "земля GND",
+   "kind": "concept",
+   "attrs": {
+    "ru": "узел 0"
+   }
+  },
+  {
+   "name": "компонент R",
+   "kind": "concept",
+   "attrs": {
+    "ru": "резистор SPICE"
+   }
+  },
+  {
+   "name": "компонент C",
+   "kind": "concept",
+   "attrs": {
+    "ru": "конденсатор SPICE"
+   }
+  },
+  {
+   "name": "компонент L",
+   "kind": "concept",
+   "attrs": {
+    "ru": "индуктивность SPICE"
+   }
+  },
+  {
+   "name": "диод 1N4148",
+   "kind": "concept",
+   "attrs": {
+    "ru": "модель диода"
+   }
+  },
+  {
+   "name": "транзистор 2N2222",
+   "kind": "concept",
+   "attrs": {
+    "ru": "модель BJT"
+   }
+  },
+  {
+   "name": "ОУ LM358",
+   "kind": "concept",
+   "attrs": {
+    "ru": "операционный усилитель"
+   }
+  },
+  {
+   "name": ".model",
+   "kind": "concept",
+   "attrs": {
+    "ru": "директива модели"
+   }
+  },
+  {
+   "name": ".tran",
+   "kind": "concept",
+   "attrs": {
+    "ru": "директива переходного анализа"
+   }
+  },
+  {
+   "name": ".ac",
+   "kind": "concept",
+   "attrs": {
+    "ru": "директива частотного анализа"
+   }
+  },
+  {
+   "name": ".op",
+   "kind": "concept",
+   "attrs": {
+    "ru": "директива рабочей точки"
+   }
+  },
+  {
+   "name": "коэффициент усиления",
+   "kind": "concept",
+   "attrs": {
+    "ru": "gain"
+   }
+  },
+  {
+   "name": "полоса пропускания",
+   "kind": "concept",
+   "attrs": {
+    "ru": "bandwidth"
+   }
+  },
+  {
+   "name": "рабочая точка",
+   "kind": "concept",
+   "attrs": {
+    "ru": "bias point"
+   }
+  }
+ ],
+ "relations": [
+  {
+   "from": "Multisim",
+   "rel": "использует",
+   "to": "SPICE",
+   "confidence": 0.97
+  },
+  {
+   "from": "Multisim",
+   "rel": "содержит",
+   "to": "DC Operating Point",
+   "confidence": 0.95
+  },
+  {
+   "from": "Multisim",
+   "rel": "содержит",
+   "to": "AC Sweep",
+   "confidence": 0.95
+  },
+  {
+   "from": "Multisim",
+   "rel": "содержит",
+   "to": "Transient Analysis",
+   "confidence": 0.95
+  },
+  {
+   "from": "Multisim",
+   "rel": "содержит",
+   "to": "DC Sweep",
+   "confidence": 0.93
+  },
+  {
+   "from": "Multisim",
+   "rel": "содержит",
+   "to": "Parameter Sweep",
+   "confidence": 0.9
+  },
+  {
+   "from": "Multisim",
+   "rel": "содержит",
+   "to": "Noise Analysis",
+   "confidence": 0.9
+  },
+  {
+   "from": "Multisim",
+   "rel": "содержит",
+   "to": "Distortion Analysis",
+   "confidence": 0.88
+  },
+  {
+   "from": "Multisim",
+   "rel": "содержит",
+   "to": "Temperature Sweep",
+   "confidence": 0.85
+  },
+  {
+   "from": "Multisim",
+   "rel": "содержит",
+   "to": "мультиметр",
+   "confidence": 0.95
+  },
+  {
+   "from": "Multisim",
+   "rel": "содержит",
+   "to": "осциллограф",
+   "confidence": 0.95
+  },
+  {
+   "from": "Multisim",
+   "rel": "содержит",
+   "to": "плоттер Боде",
+   "confidence": 0.93
+  },
+  {
+   "from": "Multisim",
+   "rel": "строит",
+   "to": "netlist",
+   "confidence": 0.95
+  },
+  {
+   "from": "netlist",
+   "rel": "требует",
+   "to": "земля GND",
+   "confidence": 0.97
+  },
+  {
+   "from": "netlist",
+   "rel": "содержит",
+   "to": "компонент R",
+   "confidence": 0.95
+  },
+  {
+   "from": "netlist",
+   "rel": "содержит",
+   "to": "компонент C",
+   "confidence": 0.95
+  },
+  {
+   "from": "netlist",
+   "rel": "содержит",
+   "to": "компонент L",
+   "confidence": 0.95
+  },
+  {
+   "from": "DC Operating Point",
+   "rel": "вычисляет",
+   "to": "рабочая точка",
+   "confidence": 0.95
+  },
+  {
+   "from": "AC Sweep",
+   "rel": "вычисляет",
+   "to": "коэффициент усиления",
+   "confidence": 0.9
+  },
+  {
+   "from": "AC Sweep",
+   "rel": "вычисляет",
+   "to": "полоса пропускания",
+   "confidence": 0.9
+  },
+  {
+   "from": "плоттер Боде",
+   "rel": "показывает",
+   "to": "коэффициент усиления",
+   "confidence": 0.9
+  },
+  {
+   "from": "осциллограф",
+   "rel": "показывает",
+   "to": "Transient Analysis",
+   "confidence": 0.85
+  },
+  {
+   "from": "пробник",
+   "rel": "работает с",
+   "to": "мультиметр",
+   "confidence": 0.75
+  },
+  {
+   "from": "DC Operating Point",
+   "rel": "задаётся",
+   "to": ".op",
+   "confidence": 0.92
+  },
+  {
+   "from": "Transient Analysis",
+   "rel": "задаётся",
+   "to": ".tran",
+   "confidence": 0.92
+  },
+  {
+   "from": "AC Sweep",
+   "rel": "задаётся",
+   "to": ".ac",
+   "confidence": 0.92
+  },
+  {
+   "from": "источник DC",
+   "rel": "входит в",
+   "to": "netlist",
+   "confidence": 0.9
+  },
+  {
+   "from": "источник SIN",
+   "rel": "входит в",
+   "to": "netlist",
+   "confidence": 0.9
+  },
+  {
+   "from": "источник PULSE",
+   "rel": "входит в",
+   "to": "netlist",
+   "confidence": 0.9
+  },
+  {
+   "from": "источник AC",
+   "rel": "требует",
+   "to": "AC Sweep",
+   "confidence": 0.9
+  },
+  {
+   "from": "Transient Analysis",
+   "rel": "требует",
+   "to": "источник PULSE",
+   "confidence": 0.85
+  },
+  {
+   "from": "диод 1N4148",
+   "rel": "описывается через",
+   "to": ".model",
+   "confidence": 0.9
+  },
+  {
+   "from": "транзистор 2N2222",
+   "rel": "описывается через",
+   "to": ".model",
+   "confidence": 0.9
+  },
+  {
+   "from": "ОУ LM358",
+   "rel": "описывается через",
+   "to": ".model",
+   "confidence": 0.85
+  },
+  {
+   "from": "компонент R",
+   "rel": "соответствует",
+   "to": "резистор",
+   "confidence": 0.9
+  },
+  {
+   "from": "компонент C",
+   "rel": "соответствует",
+   "to": "конденсатор",
+   "confidence": 0.9
+  },
+  {
+   "from": "компонент L",
+   "rel": "соответствует",
+   "to": "катушка индуктивности",
+   "confidence": 0.9
+  },
+  {
+   "from": "Multisim",
+   "rel": "поддерживает",
+   "to": "SPICE-модель",
+   "confidence": 0.93
+  },
+  {
+   "from": "Noise Analysis",
+   "rel": "требует",
+   "to": "AC Sweep",
+   "confidence": 0.8
+  }
+ ]
+}
