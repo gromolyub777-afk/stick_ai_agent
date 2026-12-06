@@ -93,7 +93,9 @@ class CheckTest(unittest.TestCase):
         self.assertTrue(res["has_update"])
 
     def test_network_error_is_readable(self):
-        with mock.patch.object(update, "_request", side_effect=update.UpdateError("нет связи с github")):
+        # если недоступны и API, и редирект — ошибка должна дойти до человека
+        with mock.patch.object(update, "_request", side_effect=update.UpdateError("нет связи с github")), \
+             mock.patch.object(update, "_latest_via_redirect", side_effect=update.UpdateError("нет связи с github")):
             with self.assertRaises(update.UpdateError):
                 update.check()
 
