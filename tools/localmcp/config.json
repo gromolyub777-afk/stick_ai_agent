@@ -1,0 +1,41 @@
+{
+  "server": {"host": "127.0.0.1", "port": 8766},
+  "index": {
+    "roots": ["../.."],
+    "extensions": [".md", ".txt", ".py", ".rst", ".toml", ".yaml", ".yml", ".cfg"],
+    "exclude_dirs": [".git", ".hg", "venv", ".venv", "node_modules", "__pycache__",
+                     "data", "runtime", "releases", "screenshots", "dist", "build",
+                     "tests"],
+    "exclude_globs": ["*.min.js", "*.min.css", "package-lock.json"],
+    "max_file_bytes": 1048576,
+    "chunk_chars": 900,
+    "chunk_overlap": 160,
+    "data_dir": "data"
+  },
+  "embeddings": {
+    "backend": "auto",
+    "dim": 512,
+    "model": "intfloat/multilingual-e5-small",
+    "ollama_url": "http://127.0.0.1:11434",
+    "ollama_model": "nomic-embed-text"
+  },
+  "search": {
+    "semantic_weight": 0.7,
+    "keyword_weight": 0.3,
+    "top_k": 8,
+    "min_score": 0.0,
+    "min_semantic": 0.05
+  },
+  "web": {
+    "enabled": true,
+    "offline": false,
+    "engines": ["wikipedia", "bing", "duckduckgo"],
+    "weight": 0.75,
+    "searx_url": "",
+    "timeout": 6,
+    "max_results": 5,
+    "wikipedia_langs": ["ru", "en"],
+    "cache_ttl": 600,
+    "ddg_region": ""
+  }
+}

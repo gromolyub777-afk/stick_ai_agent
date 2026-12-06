@@ -1293,7 +1293,7 @@
             opt.textContent = o.label !== undefined ? o.label : o;
             input.appendChild(opt);
           });
-        } else if (field.type === 'bool') {
+        } else if (field.type === 'bool' || field.type === 'flag') {
           input = document.createElement('select');
           [['1', 'да'], ['0', 'нет']].forEach(([v, l]) => {
             const opt = document.createElement('option'); opt.value = v; opt.textContent = l; input.appendChild(opt);
@@ -1304,10 +1304,17 @@
           input.autocomplete = 'off';
         }
         input.dataset.cfgKey = field.key;
-        input.value = cfg[field.key] !== undefined && cfg[field.key] !== null ? String(cfg[field.key]) : '';
+        const rawVal = cfg[field.key];
+        if (input.tagName === 'SELECT' && (field.type === 'bool' || field.type === 'flag')) {
+          const on = rawVal === true || rawVal === 1 || rawVal === '1' ||
+                     rawVal === 'true' || rawVal === 'да' || rawVal === 'on';
+          input.value = on ? '1' : '0';
+        } else {
+          input.value = rawVal !== undefined && rawVal !== null ? String(rawVal) : '';
+        }
         input.style.width = '300px';
         label.appendChild(input);
-        if (field.type === 'secret' && field.check) {
+        if (field.check && field.check.path) {
           const check = document.createElement('button');
           check.type = 'button'; check.className = 'pill ghost mini';
           check.textContent = field.check.label || 'проверить';

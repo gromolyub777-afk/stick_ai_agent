@@ -1,0 +1,8 @@
+{
+  "name": "local-search",
+  "version": "1.0.0",
+  "api_version": 1,
+  "entry": "main.py",
+  "description": "Гибридный поиск: локальные файлы (BM25 + семантика) и бесплатный веб через локальный MCP-сервер LocalMCP.",
+  "author": "стик"
+}
