@@ -262,6 +262,23 @@
   syncLayout();
   place();
 
+  /* Кнопка живёт только на «экране» — там, где чат и панели. Под любым
+     открытым меню/листом (настройки, библиотека, провайдеры, палитра, попапы,
+     полноэкранный граф) её нет: иначе орб висит поверх настроек. Скрытие через
+     display:none заодно останавливает отрисовку (см. brainFrame). */
+  var HIDE_WHEN_OPEN = '.sheet.open,.library.open,.palette.open,.pop.open,.kgScrim.open,.ask-modal.open';
+  var bVisible = true;
+  function syncVisible() {
+    var hide = false;
+    try { hide = !!document.querySelector(HIDE_WHEN_OPEN); } catch (e) { hide = false; }
+    if (hide === !bVisible) return;
+    bVisible = !hide;
+    host.style.display = bVisible ? '' : 'none';
+    host.setAttribute('aria-hidden', bVisible ? 'false' : 'true');
+    if (bVisible) place();
+  }
+  setInterval(syncVisible, 180);
+
   var hintTimer = 0;
   function flashHint(text) {
     hintEl.textContent = text;
