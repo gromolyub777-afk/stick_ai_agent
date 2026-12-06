@@ -1,136 +1,129 @@
-# стик (stick)
+# стик
 
-**A single-user AI agent that lives in a folder — on a USB stick, if you like.**
-Its own Python, its own Chromium, its own SQLite memory. Copy the folder and the agent moves
-with you: chats, memory, skills and API keys included. No account, no cloud, no installer.
+**A single-user AI agent that you unpack into a folder.** It brings its own Python and Chromium, keeps memory in SQLite, and reads your project files. Copy the folder — the agent moves with its chats, memory, skills and keys. No account, no cloud, no installer.
 
-[Русская версия →](README.ru.md)
+[**Download v1.0.0**](https://github.com/gromolyub777-afk/stick_ai_agent/releases/latest) · [Русский](README.ru.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2f6f4f)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](https://www.python.org/downloads/)
-[![Windows · Linux](https://img.shields.io/badge/platform-Windows%20·%20Linux-4a4a4a)](#quick-start)
-[![Core dependencies: none](https://img.shields.io/badge/core%20dependencies-none-b5892f)](#how-it-works)
-[![Tests: 143](https://img.shields.io/badge/tests-143%20passing-3f8f5f)](#development)
+[![Windows · Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-4a4a4a)](#quick-start)
+[![Tests](https://img.shields.io/badge/tests-143%20passing-3f8f5f)](#development)
 
-![стик — a project-aware agent in a folder](docs/img/chat.png)
+![стик: chat with a project-aware agent](docs/img/chat.png)
 
----
+## What it is
 
-## Why is this free?
+A desktop chat that can actually work: it reads files from a project folder, writes and edits them, runs commands, searches the web, queries a SQLite database and spawns subagents for the boring parts.
 
-Because it costs nothing to run, and there is nothing to sell.
+It is built for one person on one machine. Everything it knows lives in `data/` — one folder you can back up with `cp`, delete without a trace, or carry to another computer on a USB stick.
 
-There is no backend of mine that your messages travel through, no GPU bill, no per-seat
-licensing. You bring your own model key, the agent runs on your own CPU, and its memory is a
-file in a folder you can hold in your hand. The part that makes AI tools expensive — servers
-and inference — is exactly the part you already pay for.
+## Why it is free
 
-So instead of a subscription there is MIT: no trial, no "pro" tier, no telemetry, no email
-harvesting, no locked features. If it saves you an evening, the only thing to give back is a
-bug report.
+There is no server of mine between you and the model, so there is nothing to bill you for. You bring the key, your CPU does the work, memory is a file on your disk. Inference — the part that usually costs money — is paid directly to the provider you chose, at their price, with no markup.
+
+So the license is MIT instead of a subscription: no trial, no pro tier, no telemetry, no sign-up, no feature held back.
 
 ## What it does
 
-| | |
-|---|---|
-| 🧠 **Memory that survives** | Facts, decisions and project context in SQLite with full-text search (FTS5/BM25). The agent compresses long history itself; a counter in the composer shows how much context is used. |
-| 🛠 **Skills instead of repeating yourself** | Explain a task once — the agent offers to save it as a `SKILL.md` with `references/`, and pulls the right skill next time. Subagents get skills routed by task, and their answers are checked for emptiness and self-reported failures. |
-| 🕸 **Knowledge graph of your project** | Files are indexed into a graph of entities and relations, searched with personalised PageRank, with domain profiles (draw.io, UML, schemas, Multisim). |
-| 🗂 **Workspace next to the chat** | File tree of the project: open a PDF/DOCX/code file, edit it, attach a document as a chat source. |
-| 🔌 **Any model, six providers ready** | DeepSeek, Qwen, OpenAI, OpenRouter, Cloud.ru and GigaChat through a local `gpt2giga` proxy — plus any OpenAI-compatible endpoint. Model is chosen per chat; the GigaChat proxy boots and shuts down with the app. |
-| 🧩 **Plugins** | A small API for chat handlers, custom routes and config; a Telegram plugin with per-user models and access moderation ships in the box. |
-| 🧪 **Sandbox and deep search** | Code runs in a separate process, without the server's keys, under a timeout. Web research runs in steps and returns citations. |
-| 📎 **Attachments and OCR** | Drag & drop files, OCR images and scans with Tesseract, show pictures inline. |
-| 🎛 **A UI that is not a website** | One stage, draggable panels it remembers, a keyboard compass (Ctrl K), the agent's moods drawn as vector shapes, `prefers-reduced-motion` respected. |
+- **Memory that survives a restart.** Facts, decisions and project notes in SQLite with full-text search (FTS5/BM25). Long conversations are compressed automatically, and a counter in the composer shows how much context is left.
+- **Skills.** Solve a task once, let the agent save it as a `SKILL.md` with supporting files, and it will pull that skill up next time. Subagents get skills routed by task, and their answers are checked before they reach you.
+- **Project knowledge graph.** Files are indexed into entities and relations, searched with personalised PageRank, with profiles for draw.io, UML, SQL schemas and Multisim.
+- **Workspace beside the chat.** File tree, PDF/DOCX/code viewer, editor, and the ability to attach a document as a source for the answer.
+- **Six providers plus any OpenAI-compatible endpoint.** Model is chosen per chat. The GigaChat proxy starts and stops with the app.
+- **Plugins.** Chat handlers, custom routes, config. A Telegram plugin with per-user models and access control ships in the box.
+- **Sandbox and deep search.** Code runs in a separate process without access to your keys; web research runs in steps and returns sources.
+- **Attachments and OCR.** Drag and drop, Tesseract for images and scans, pictures rendered inline.
+
+The interface is one HTML file with no build step: one stage, panels you can drag and rearrange, a command palette on `Ctrl K`, vector-only graphics, and respect for `prefers-reduced-motion`.
+
+## Screenshots
 
 ![workspace](docs/img/workspace.png)
+
+*The workspace panel: project tree, documents, editor.*
+
 ![command palette](docs/img/compass.png)
+
+*`Ctrl K` — jump to a chat, a project, a file or a setting.*
 
 ## Quick start
 
-**Windows — portable, nothing installed system-wide**
+**Windows** — nothing is installed system-wide:
 
-```text
-1. Download the release archive and unpack it anywhere — a USB stick works.
-2. Run GET_RUNTIME.cmd    — fetches portable Python and Chromium into runtime\
-3. Run start_windows.bat  — the app opens at http://127.0.0.1:8730/
-4. Settings → Providers → paste a key. Done.
-```
+1. Download the archive from [releases](https://github.com/gromolyub777-afk/stick_ai_agent/releases/latest) and unpack it anywhere, a USB stick works.
+2. Run `GET_RUNTIME.cmd` — it downloads portable Python and Chromium into `runtime\`.
+3. Run `start_windows.bat` — the app opens at `http://127.0.0.1:8730/`.
+4. Open Settings, pick a provider, paste a key.
 
-**Linux**
+**Linux** — `python3-venv` and a Chromium binary in `PATH`:
 
 ```bash
-./start_linux.sh      # needs python3-venv and a Chromium binary in PATH
+./start_linux.sh
 ```
 
-Windows 10/11 or a modern Linux, ~400 MB for the runtime, one API key.
-No admin rights, no Docker, no Node.js.
+You need Windows 10/11 or a modern Linux, about 400 MB for the runtime, and one API key. No admin rights, no Docker, no Node.js.
 
-## Connect a model
+## Models
 
-| Provider | What you need |
-|---|---|
-| DeepSeek | key from platform.deepseek.com |
-| Qwen (DashScope) | a DashScope key |
-| OpenAI / OpenRouter | a key; any base URL works |
-| Cloud.ru | Foundation Models key |
-| GigaChat | `GIGACHAT_CREDENTIALS` in `runtime/gpt2giga/.env` — the proxy is started by the app |
-| Anything OpenAI-compatible | base URL + key + model name |
+| Provider | What you need | Models built in |
+|---|---|---|
+| DeepSeek | key from `platform.deepseek.com` | `deepseek-chat`, `deepseek-reasoner` |
+| Qwen | DashScope key | `qwen-max`, `qwen-plus`, `qwen-turbo`, `qwen-long`, `qwen-flash` |
+| OpenAI | OpenAI key | `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, `gpt-4.1-mini`, `o3`, `o3-mini`, `o4-mini` |
+| OpenRouter | OpenRouter key | GPT, Claude, Gemini, Llama, DeepSeek and others |
+| Cloud.ru | Foundation Models key | `GigaChat/GigaChat-4-708B-A41`, `GigaChat/GigaChat-4-37B-A3` |
+| GigaChat | `GIGACHAT_CREDENTIALS` in `runtime/gpt2giga/.env` | GigaChat-2 / 2-Pro / 2-Max, GigaChat-3-Lightning / Pro / Ultra |
+| Anything else | base URL, key, model name | yours |
 
-Keys live in `data/brain.db` on your disk and are sent only to the provider you picked.
+Keys are stored in `data/brain.db` on your disk and are sent only to the provider you selected.
 
 ## How it works
 
 ```
-main.py                → app/server.py       stdlib http.server, one process, 127.0.0.1 only
-app/agent.py           → the loop: model ↔ tools (files, shell, SQL, web, subagents)
-app/graph.py           → project knowledge graph + personalised PageRank
-app/workspace.py       → file tree, documents, editor
-app/static/agora.html  → the whole UI in one file: no build step, no framework
-data/                  → brain.db (chats, keys, memory, skills), projects, inbox
-runtime/               → portable Python + Chromium, installed by GET_RUNTIME.cmd
+main.py                 entry point, picks a free port, opens the window
+app/server.py           stdlib http.server, one process, bound to 127.0.0.1
+app/agent.py            the loop: model <-> tools (files, shell, SQL, web, subagents)
+app/graph.py            project knowledge graph and personalised PageRank
+app/workspace.py        file tree, documents, editor
+app/static/agora.html   the whole interface, no framework, no build
+data/                   brain.db (chats, keys, memory, skills), projects, inbox
+runtime/                portable Python and Chromium, installed by GET_RUNTIME.cmd
 ```
 
-The core is the standard library: `http.server`, `sqlite3`, `urllib`, `subprocess`. The only
-optional packages are Pillow and PyMuPDF for attachments — without them the app still runs.
-Roughly 8.4k lines of Python, 5.5k of JavaScript, 3.3k of HTML, covered by 143 tests.
+The core is the standard library: `http.server`, `sqlite3`, `urllib`, `subprocess`. The only optional packages are Pillow and PyMuPDF for attachments — without them the app still runs. Roughly 8.4k lines of Python, 5.5k of JavaScript and 3.3k of HTML, covered by 143 tests.
 
-The local API is guarded: `Host` allowlist (anti-DNS-rebinding), `Origin` checks, JSON-only
-mutating requests, a 64 MB body cap, CSP and `nosniff` on served files, loopback-only bind.
+## Privacy and safety
 
-## Privacy
+- Nothing is sent to the author of this project. There is no author's server to receive it.
+- Messages go only to the provider you configured, the same way their own web chat would send them.
+- All state is in `data/`: chats, keys, skills, memory. Delete the folder and nothing is left.
+- The local API is bound to loopback with a `Host` allowlist (anti-DNS-rebinding), `Origin` checks, JSON-only mutations, a 64 MB body cap, and CSP plus `nosniff` on served files.
+- Paths listed in `STICK_DENY_PATHS` cannot be read by the agent. Put other applications' config folders there.
 
-- Nothing is sent to the author of this project — there is no author's server to send it to.
-- Your messages go only to the provider you configured, exactly like that provider's own web UI.
-- `data/` holds chats, keys and skills: one folder, easy to back up, easy to delete.
-- Paths matching `STICK_DENY_PATHS` are unreadable to the agent (put other tools' config
-  folders there).
+## Limitations
 
-## Honest limitations
-
-- **Single user, no auth.** It is a personal tool and the port is loopback-only. Do not expose it.
-- **No cloud sync, no mobile app, no multi-device.** That is the price of portability.
-- **Linux needs a system Chromium**; OCR needs a Tesseract binary.
-- **The agent can run commands.** Full-access mode is a real permission — grant it per project.
-- Not a framework and not a startup. One person's tool, published as is.
+- **One user, no authentication.** It is a personal tool on a loopback port. Do not expose it to a network.
+- **No sync, no mobile app, no multi-device.** That is the price of keeping everything in a folder.
+- **The agent can run commands.** Full-access mode is a real permission; grant it per project.
+- **Linux needs a system Chromium, OCR needs Tesseract.**
+- This is not a framework. It is one person's tool, published as it is.
 
 ## Development
 
 ```bash
 PYTHONPATH=app STICK_DATA="$PWD/tests/_tmp" STICK_NO_BROWSER=1 \
-  python -m unittest discover -s tests -v      # 143 tests, ~30 s
+  python -m unittest discover -s tests -v      # 143 tests, about 30 s
 ```
 
-`STICK_DATA` points the app at a throwaway profile, so tests never touch your chats.
+`STICK_DATA` points the app at a throwaway profile, so the suite never touches your chats.
 
-- `docs/plugins.md` — plugin API
-- `docs/audit-2026-12-06.md` — pre-release audit (security, code, UI)
-- `CHANGELOG.md` — history
-- A `v*` tag triggers `.github/workflows/release.yml`: tests → source archive → GitHub release
+- [`docs/plugins.md`](docs/plugins.md) — plugin API
+- [`docs/audit-2026-12-06.md`](docs/audit-2026-12-06.md) — pre-release audit
+- [`CHANGELOG.md`](CHANGELOG.md) — history
+- A `v*` tag runs `.github/workflows/release.yml`: tests, then a source archive, then a published GitHub release
 
 ## License
 
-MIT. Take it, fork it, ship it inside your company — just keep the copyright notice.
+MIT. Use it, fork it, ship it inside your company — keep the copyright notice.
 
-Made by one person who wanted an agent in a folder instead of a website.
-[Русская версия →](README.ru.md)
+[Русская версия](README.ru.md)
