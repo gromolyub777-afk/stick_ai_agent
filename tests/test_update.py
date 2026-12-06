@@ -82,6 +82,16 @@ class CheckTest(unittest.TestCase):
             res = update.check()
         self.assertFalse(res["has_update"])
 
+    def test_falls_back_to_redirect_on_rate_limit(self):
+        # анонимный API даёт 60 запросов/час — тогда тег берём из редиректа
+        rel = {"tag_name": "v1.3.0", "name": "v1.3.0", "body": "",
+               "html_url": "https://github.com/x/y/releases/tag/v1.3.0"}
+        with mock.patch.object(update, "_request", side_effect=update.UpdateError("лимит")), \
+             mock.patch.object(update, "_latest_via_redirect", return_value=rel):
+            res = update.check()
+        self.assertEqual(res["tag"], "v1.3.0")
+        self.assertTrue(res["has_update"])
+
     def test_network_error_is_readable(self):
         with mock.patch.object(update, "_request", side_effect=update.UpdateError("нет связи с github")):
             with self.assertRaises(update.UpdateError):

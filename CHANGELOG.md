@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+## [1.1.1] — 2026-12-07
+
+### Fixed
+
+- Проверка обновлений больше не упирается в лимит github API (60 запросов в час на IP):
+  если API ответил 403, тег последнего релиза читается из редиректа
+  `github.com/<repo>/releases/latest`. Токен не нужен, ждать час не нужно; текст
+  заметок в этом режиме пустой — он есть на странице релиза.
+
 ## [1.1.0] — 2026-12-07
 
 ### Added
@@ -145,6 +154,7 @@
   логотипы `logo-16..256.png`.
 - `START.cmd` (заменён на `start_windows.bat`).
 
-[Unreleased]: https://github.com/gromolyub777-afk/stick_ai_agent/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/gromolyub777-afk/stick_ai_agent/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/gromolyub777-afk/stick_ai_agent/releases/tag/v1.1.1
 [1.1.0]: https://github.com/gromolyub777-afk/stick_ai_agent/releases/tag/v1.1.0
 [1.0.0]: https://github.com/gromolyub777-afk/stick_ai_agent/releases/tag/v1.0.0

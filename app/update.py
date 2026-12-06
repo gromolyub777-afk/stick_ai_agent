@@ -71,13 +71,45 @@ def _request(url: str, timeout: float = 60.0) -> bytes:
         raise UpdateError("нет связи с github: %s" % exc)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Не идём по редиректу, а читаем его: /releases/latest отвечает 302 на тег."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
+def _latest_via_redirect() -> dict:
+    """Запасной путь без API: анонимный API легко упирается в 60 запросов/час."""
+    req = urllib.request.Request("https://github.com/%s/releases/latest" % REPO,
+                                 headers={"User-Agent": UA})
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(req, timeout=20) as resp:  # обычно сразу редирект
+            location = resp.geturl()
+    except urllib.error.HTTPError as exc:
+        location = exc.headers.get("Location") or ""
+        if not location:
+            raise UpdateError("github не ответил на запрос последнего релиза")
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise UpdateError("нет связи с github: %s" % exc)
+    tag = location.rstrip("/").rsplit("/", 1)[-1]
+    if not tag:
+        raise UpdateError("не удалось разобрать адрес релиза: %s" % location)
+    return {"tag_name": tag, "name": tag, "body": "",
+            "html_url": "https://github.com/%s/releases/tag/%s" % (REPO, tag),
+            "published_at": "", "assets": []}
+
+
 def latest_release(force: bool = False) -> dict:
     """Последний релиз с кэшем на минуту — у анонимного API лимит 60 запросов/час."""
     if not force and _CACHE["rel"] and time.time() - _CACHE["t"] < 60:
         return _CACHE["rel"]
-    raw = _request(API + "/releases/latest", timeout=20)
     try:
+        raw = _request(API + "/releases/latest", timeout=20)
         rel = json.loads(raw.decode("utf-8"))
+    except UpdateError:
+        # лимит API или закрытый доступ — тег всё равно виден по редиректу
+        rel = _latest_via_redirect()
     except Exception as exc:
         raise UpdateError("github вернул не JSON: %s" % exc)
     _CACHE["rel"], _CACHE["t"] = rel, time.time()
