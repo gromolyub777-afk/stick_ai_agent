@@ -1025,7 +1025,7 @@ body{overflow:hidden}
                style="width:400px;height:380px;--i:3;transform:translate3d(950px,600px,0)" aria-label="Настройки">
         <div class="glass">
           <i class="sheen"></i>
-          <div class="head"><span class="dot"></span><span class="lab">настройки</span><span class="meta">v1.0</span><button class="mini-add" id="settings-open" aria-label="Все настройки"><svg class="ico" aria-hidden="true"><use href="#i-grid"/></svg></button></div>
+          <div class="head"><span class="dot"></span><span class="lab">настройки</span><span class="meta" id="app-ver">v1.1</span><button class="mini-add" id="settings-open" aria-label="Все настройки"><svg class="ico" aria-hidden="true"><use href="#i-grid"/></svg></button></div>
           <div class="pad">
             <div class="rows">
               <div class="row"><div><div class="k">Анимации</div><div class="hint">параллакс, маскот, плавание</div></div><button class="toggle" id="tg-anim" aria-pressed="true" aria-label="Анимации"><i></i></button></div>
@@ -1300,6 +1300,7 @@ body{overflow:hidden}
             <button type="button" data-pane="providers">провайдеры</button>
             <button type="button" data-pane="giga">GigaChat</button>
             <button type="button" data-pane="storage">хранилище</button>
+            <button type="button" data-pane="update">обновление</button>
           </nav>
           <div class="set-body">
             <div class="set-pane on" data-pane="view">
@@ -1363,6 +1364,15 @@ body{overflow:hidden}
                 <div class="set-row"><div><div class="k">Папка данных</div><div class="hint" id="ss-data-size">—</div></div><label class="set-field" style="flex:1;max-width:260px"><span style="font-size:10px">проверить папку</span><input id="ss-folder" style="font:400 11px var(--mono)" placeholder="F:/DEV/data" autocomplete="off"></label><button class="pill ghost" id="ss-fs-check">проверить fs</button></div>
                                 <div class="set-row"><div><div class="k">Выйти из стика</div><div class="hint">остановить сервер</div></div><button class="pill ghost" id="ss-shutdown">остановить</button></div>
               </div>
+            </div>
+            <div class="set-pane" data-pane="update">
+              <div class="set-head"><div><b>обновление</b><span id="ss-upd-repo">архив релиза с github — без git и токенов</span></div><span class="set-badge" id="ss-upd-badge">—</span></div>
+              <div class="set-card">
+                <div class="set-row"><div><div class="k">Установлено</div><div class="hint" id="ss-upd-current">—</div></div><button class="pill ghost" id="ss-upd-check">проверить</button></div>
+                <div class="set-row"><div><div class="k">На github</div><div class="hint" id="ss-upd-latest">нажми «проверить»</div></div><button class="pill" id="ss-upd-apply" disabled>обновить</button></div>
+              </div>
+              <pre id="ss-upd-notes" class="set-note" hidden></pre>
+              <p class="set-note">Обновление заменяет код, документацию и статику. Данные (<code>data/</code>), окружение (<code>venv/</code>) и <code>.env</code> остаются на месте; после установки стик перезапустится сам.</p>
             </div>
           </div>
         </div>

@@ -79,6 +79,8 @@
 
   function applyBootstrap(data) {
     boot = data;
+    const ver = $('#app-ver');
+    if (ver && data.version) ver.textContent = 'v' + data.version;
     const projects = (data.projects || []).filter(p => !p.archived).map(mapProject);
     const chats = (data.chats || []).filter(c => !c.archived).map(mapChat);
     const providers = (data.providers || []).map(mapProvider);
@@ -1123,6 +1125,7 @@
     document.documentElement.style.overflow = 'hidden';
     if (pane === 'plugins') loadPlugins();
     if (pane === 'giga') loadGiga();
+    if (pane === 'update') loadUpdate();
     setTimeout(() => $('#settings-sheet .set-nav button.on')?.focus(), 80);
   }
 
@@ -1139,6 +1142,7 @@
     if (pane === 'giga') loadGiga();
     if (pane === 'storage') renderStorage();
     if (pane === 'providers') renderProviderHint();
+    if (pane === 'update') loadUpdate();
   }
 
   function renderSettings() {
@@ -1174,7 +1178,7 @@
     });
     const mascot = $('#ss-mascot');
     if (mascot) mascot.setAttribute('aria-pressed', settings.mascot === '0' ? 'false' : 'true');
-    const ver = $('#set-ver'); if (ver) ver.textContent = 'v' + (boot.version || '1.0');
+    const ver = $('#set-ver'); if (ver) ver.textContent = 'v' + ((boot && boot.version) || '1.1');
     renderProviderHint();
     renderStorage();
     const count = $('#ss-plug-count');
@@ -1841,6 +1845,106 @@
       }
     });
   }
+
+  /* ── обновление из github ── */
+  let updState = null;
+
+  function updPaint(data) {
+    if (!data) return;
+    const badge = $('#ss-upd-badge'), cur = $('#ss-upd-current');
+    const lat = $('#ss-upd-latest'), apply = $('#ss-upd-apply'), notes = $('#ss-upd-notes');
+    if (badge) badge.textContent = data.current || '—';
+    if (cur) cur.textContent = 'версия ' + (data.current || '?') + (data.repo ? ' · ' + data.repo : '');
+    if (!data.latest) return;
+    const cmp = (a, b) => {
+      const n = s => (String(s).match(/\d+/g) || []).map(Number);
+      const x = n(a), y = n(b);
+      for (let i = 0; i < Math.max(x.length, y.length); i++) {
+        const d = (x[i] || 0) - (y[i] || 0);
+        if (d) return d;
+      }
+      return 0;
+    };
+    if (lat) lat.textContent = data.has_update
+      ? data.latest + ' — есть обновление'
+      : (cmp(data.current, data.latest) > 0 ? data.latest + ' — github отстаёт' : data.latest + ' — актуальная версия');
+    if (apply) {
+      apply.disabled = !data.has_update;
+      apply.textContent = data.has_update ? 'обновить' : 'обновлено';
+    }
+    if (notes) {
+      let text = (data.notes || '').trim();
+      if (text.length > 900) text = text.slice(0, 900).replace(/\s+\S*$/, '') + '…';
+      notes.hidden = !text;
+      notes.textContent = text;
+    }
+  }
+
+  async function loadUpdate() {
+    try {
+      const data = await api('/api/update');
+      updState = updState || data;
+      updPaint({ ...data, latest: (updState && updState.latest) || '', has_update: !!(updState && updState.has_update), notes: (updState && updState.notes) || '' });
+    } catch (err) {
+      B.showToast('обновление: ' + short(err.message, 50));
+    }
+  }
+
+  async function checkUpdate() {
+    const btn = $('#ss-upd-check');
+    if (btn) { btn.disabled = true; btn.textContent = 'проверяю…'; }
+    try {
+      const data = await api('/api/update/check', { method: 'POST', json: {} });
+      updState = data;
+      updPaint(data);
+      B.showToast(data.has_update ? 'доступно ' + data.latest : 'обновлений нет');
+    } catch (err) {
+      const lat = $('#ss-upd-latest');
+      if (lat) lat.textContent = 'проверить не вышло';
+      B.showToast('github: ' + short(err.message, 60));
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'проверить'; }
+    }
+  }
+
+  async function waitRestart(expected) {
+    const lat = $('#ss-upd-latest');
+    if (lat) lat.textContent = 'перезапускаюсь…';
+    for (let i = 0; i < 90; i++) {
+      await sleep(1000);
+      try {
+        const res = await fetch('/api/ping', { cache: 'no-store' });
+        if (!res.ok) continue;
+        const ping = await res.json();
+        if (!expected || ping.version === expected) { location.reload(); return; }
+      } catch (_) { /* сервер ещё лежит — ждём дальше */ }
+    }
+    B.showToast('перезапуск затянулся — обнови страницу');
+  }
+
+  async function applyUpdate() {
+    if (!updState || !updState.has_update) return;
+    if (!window.confirm('Обновить стик до ' + updState.latest + '? Приложение перезапустится.')) return;
+    const btn = $('#ss-upd-apply');
+    if (btn) { btn.disabled = true; btn.textContent = 'ставлю…'; }
+    try {
+      const res = await api('/api/update/apply', { method: 'POST', json: { tag: updState.tag } });
+      if (!res.updated) { B.showToast(res.reason || 'уже актуально'); if (btn) { btn.disabled = false; btn.textContent = 'обновить'; } return; }
+      B.showToast('обновлено до ' + (res.to || res.tag) + ' · перезапуск');
+      await waitRestart(res.to || '');
+    } catch (err) {
+      B.showToast('обновление: ' + short(err.message, 60));
+      if (btn) { btn.disabled = false; btn.textContent = 'обновить'; }
+    }
+  }
+
+  function bindUpdate() {
+    const on = (sel, fn) => { const n = $(sel); if (n) n.addEventListener('click', fn); };
+    on('#ss-upd-check', checkUpdate);
+    on('#ss-upd-apply', applyUpdate);
+  }
+
+  bindUpdate();
 
   bind();
   start();

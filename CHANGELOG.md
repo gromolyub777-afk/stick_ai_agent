@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-07
+
 ### Added
 
 - **Переключатель OCR в композере.** Кнопка `OCR` решает, как смотреть на картинку:
@@ -43,8 +45,23 @@
 - Тесты памяти: `tests/test_vision.py` (16 штук) и `tests/test_localmcp.py` — всего
   183 теста.
 
+- **Обновление из GitHub** — `app/update.py`: кнопка «проверить» спрашивает
+  `/releases/latest`, кнопка «обновить» скачивает архив тега с codeload.github.com,
+  раскладывает файлы по месту и перезапускает стик. Без git, без токенов и без
+  пакетов; `data/`, `venv/` и `.env` не трогаются, перезаписываются только
+  изменившиеся файлы. Роуты `GET /api/update`, `POST /api/update/check`,
+  `POST /api/update/apply`; раздел «обновление» в настройках.
+- `app/version.py` — версия и адрес репозитория в одном месте; номер версии
+  показывается в шапке настроек.
+- Тесты `tests/test_update.py` (12 штук): сравнение версий, отбор файлов из архива,
+  распаковка, запрет на перезапись данных и `.env`. Всего 195 тестов.
+
 ### Changed
 
+- `main.py` понимает `STICK_RESTART_AFTER`: после обновления новый процесс стартует
+  с задержкой, пока старый не отпустит порт, — окно и история остаются на месте.
+- Workflow релиза больше не привязан к `docs/release-notes-v1.0.0.md`: заметки
+  берутся из `docs/release-notes-<тег>.md`, иначе из `CHANGELOG.md`.
 - Форма настроек плагина рисует кнопку `check` не только у `secret`-полей, а у любого
   поля со схемой проверки; `type: "flag"` теперь превращается в выбор «да/нет», а не
   в текстовое поле со строкой `true`.
@@ -128,5 +145,6 @@
   логотипы `logo-16..256.png`.
 - `START.cmd` (заменён на `start_windows.bat`).
 
-[Unreleased]: https://github.com/gromolyub777-afk/stick_ai_agent/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/gromolyub777-afk/stick_ai_agent/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/gromolyub777-afk/stick_ai_agent/releases/tag/v1.1.0
 [1.0.0]: https://github.com/gromolyub777-afk/stick_ai_agent/releases/tag/v1.0.0

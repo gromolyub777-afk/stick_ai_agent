@@ -102,6 +102,26 @@ jobs:
         with:
           name: stick-archive
 
+      # заметки берём из docs/release-notes-<тег>.md, если файла нет — режем
+      # нужную секцию из CHANGELOG.md, чтобы релиз никогда не остался без текста
+      - name: Текст релиза
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          NOTES="docs/release-notes-$TAG.md"
+          if [ ! -f "$NOTES" ]; then
+            awk -v tag="$TAG" '
+              BEGIN { v = tag; sub(/^v/, "", v) }
+              (index($0, "## [" tag "]") == 1 || index($0, "## [" v "]") == 1) { on = 1; next }
+              on && index($0, "## [") == 1 { exit }
+              on { print }
+            ' CHANGELOG.md > release-notes.md
+            [ -s release-notes.md ] || printf 'Изменения — в CHANGELOG.md репозитория.\n' > release-notes.md
+            NOTES=release-notes.md
+            echo "заметки собраны из CHANGELOG.md"
+          fi
+          echo "body_file=$NOTES" >> "$GITHUB_ENV"
+
       - name: Опубликовать релиз
         uses: softprops/action-gh-release@v2
         with:
@@ -109,6 +129,6 @@ jobs:
           prerelease: false
           generate_release_notes: false
           # текст страницы релиза лежит в репозитории и переводится вместе с ним
-          body_path: docs/release-notes-v1.0.0.md
+          body_path: ${{ env.body_file }}
           fail_on_unmatched_files: true
           files: stick-*.zip

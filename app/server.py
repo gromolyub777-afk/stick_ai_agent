@@ -33,6 +33,8 @@ import proc  # noqa: E402
 import skills  # noqa: E402
 import workspace  # noqa: E402
 import tools  # noqa: E402
+import update  # noqa: E402
+from version import VERSION  # noqa: E402
 
 ROOT = db.ROOT
 STATIC = ROOT / "app" / "static"
@@ -55,7 +57,6 @@ def ui_version() -> str:
             pass
     _UI_VER["t"], _UI_VER["v"] = now, h.hexdigest()[:12]
     return _UI_VER["v"]
-VERSION = "1.0.0"
 IS_WIN = os.name == "nt"
 
 
@@ -427,7 +428,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/file":
                 return self.send_file(qs)
             if path == "/api/ping":
-                return self.send_json({"ok": True, "pid": os.getpid()})
+                return self.send_json({"ok": True, "pid": os.getpid(), "version": VERSION})
+            if path == "/api/update":
+                return self.send_json(update.status())
             if path == "/api/settings":
                 rows = db.q("SELECT key, value FROM meta ORDER BY key")
                 st = {r["key"]: r["value"] for r in rows}
@@ -658,6 +661,33 @@ class Handler(BaseHTTPRequestHandler):
             return
         path, qs = self.route()
         try:
+            if path == "/api/update/check":
+                self.body()
+                try:
+                    res = update.check(force=True)
+                except update.UpdateError as exc:
+                    return self.send_json({"ok": False, "error": str(exc),
+                                           "current": VERSION}, 502)
+                db.log("info", "update.checked", {"current": VERSION, "latest": res.get("tag"),
+                                                  "has_update": res.get("has_update")})
+                return self.send_json(res)
+            if path == "/api/update/apply":
+                data = self.body()
+                try:
+                    res = update.apply(str(data.get("tag") or ""))
+                except update.UpdateError as exc:
+                    return self.send_json({"ok": False, "error": str(exc)}, 502)
+                except Exception as exc:
+                    db.log("error", "update.failed", {"error": traceback.format_exc(limit=4)})
+                    return self.send_json({"ok": False, "error": "обновление упало: %s" % exc}, 500)
+                db.log("info" if res.get("updated") else "debug", "update.applied",
+                       {"from": res.get("from"), "to": res.get("to"),
+                        "changed": res.get("changed_total"), "added": res.get("added_total"),
+                        "updated": res.get("updated")})
+                if res.get("updated"):
+                    threading.Thread(target=restart_soon, daemon=True).start()
+                    res["restarting"] = True
+                return self.send_json(res)
             if path.startswith("/api/chats/") and path.endswith("/stop"):
                 cid = path.split("/")[3]
                 self.body()  # drain body; otherwise it poisons the keep-alive connection
@@ -1502,6 +1532,18 @@ def _watch_app_window(before: set) -> None:
         db.log("info", "browser.fullscreen", {"hwnd": hwnd, "screen": [sw, sh]})
     except Exception as exc:
         db.log("warn", "browser.fullscreen_failed", {"error": str(exc)})
+
+
+def restart_soon() -> None:
+    """Ответ уже ушёл клиенту — поднимаем новый процесс и выходим сами."""
+    time.sleep(0.8)
+    try:
+        update.restart()
+    except Exception:
+        db.log("error", "update.restart_failed", {"error": traceback.format_exc(limit=3)})
+        return
+    time.sleep(0.6)
+    os._exit(0)
 
 
 def open_window(port: int) -> None:

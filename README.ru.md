@@ -91,7 +91,17 @@ data/                   brain.db (чаты, ключи, память, скилл
 runtime/                портативные Python и Chromium, ставит GET_RUNTIME.cmd
 ```
 
-Ядро — стандартная библиотека: `http.server`, `sqlite3`, `urllib`, `subprocess`. Необязательны только Pillow и PyMuPDF для вложений — без них приложение работает. Примерно 8,4 тыс. строк Python, 5,5 тыс. JavaScript и 3,3 тыс. HTML, покрытых 143 тестами.
+Ядро — стандартная библиотека: `http.server`, `sqlite3`, `urllib`, `subprocess`. Необязательны только Pillow и PyMuPDF для вложений — без них приложение работает. Примерно 8,6 тыс. строк Python, 5,6 тыс. JavaScript и 3,3 тыс. HTML, покрытых 195 тестами.
+
+## Обновление
+
+Настройки → **обновление** → «проверить» → «обновить». Стик спрашивает последний
+релиз на github, скачивает архив тега и заменяет изменившиеся файлы, после чего
+перезапускается сам — без git, аккаунта и токенов.
+
+`data/` (чаты, ключи, память, вложения), `venv/` и `.env` не трогаются: обновляется
+только код, документация и статика. Если github недоступен, архив можно распаковать
+поверх папки вручную. Подробности — [`docs/update.md`](docs/update.md).
 
 ## Приватность и безопасность
 
@@ -113,7 +123,7 @@ runtime/                портативные Python и Chromium, ставит 
 
 ```bash
 PYTHONPATH=app STICK_DATA="$PWD/tests/_tmp" STICK_NO_BROWSER=1 \
-  python -m unittest discover -s tests -v      # 143 теста, около 30 с
+  python -m unittest discover -s tests -v      # 195 тестов, около 50 с
 ```
 
 `STICK_DATA` уводит приложение в одноразовый профиль, поэтому тесты не трогают ваши чаты.
@@ -122,6 +132,7 @@ PYTHONPATH=app STICK_DATA="$PWD/tests/_tmp" STICK_NO_BROWSER=1 \
 - [`docs/audit-2026-12-06.md`](docs/audit-2026-12-06.md) — аудит перед релизом
 - [`CHANGELOG.md`](CHANGELOG.md) — история версий
 - Тег `v*` запускает `.github/workflows/release.yml`: тесты, архив исходников, публикация релиза
+- [`docs/update.md`](docs/update.md) — как работает обновление из приложения
 
 ## Лицензия
 

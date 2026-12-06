@@ -6,6 +6,7 @@
 """
 import os
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -25,6 +26,10 @@ os.environ.setdefault("PYTHONUTF8", "1")
 
 
 def main() -> int:
+    # обновление из github поднимает новый процесс, пока старый ещё держит порт
+    delay = float(os.environ.pop("STICK_RESTART_AFTER", "0") or 0)
+    if delay > 0:
+        time.sleep(delay)
     from server import main as run_server
     run_server()
     return 0
