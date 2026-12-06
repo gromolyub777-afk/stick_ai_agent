@@ -328,10 +328,14 @@ def ask(ctx: dict):
     prompt = ("Ответь на вопрос, опираясь только на источники ниже. Если ответа нет — "
               "скажи это прямо. В конце укажи номера использованных источников.\n\n"
               f"ВОПРОС: {query}\n\nИСТОЧНИКИ:\n" + "\n\n".join(blocks))
-    answer = API.chat(prompt)
-    return {"answer": answer, "query": query,
-            "sources": [{"n": i, "title": r.get("title"),
-                         "url": r.get("url") or r.get("path")} for i, r in enumerate(results[:6], 1)]}
+    sources = [{"n": i, "title": r.get("title"),
+                "url": r.get("url") or r.get("path")} for i, r in enumerate(results[:6], 1)]
+    try:
+        answer = API.chat(prompt)
+    except Exception as exc:  # модель недоступна — отдаём хотя бы источники
+        return {"answer": "", "error": f"модель не ответила: {exc}".strip(),
+                "query": query, "sources": sources}
+    return {"answer": answer, "query": query, "sources": sources}
 
 
 def check(ctx: dict):
